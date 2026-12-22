@@ -1,5 +1,7 @@
 // siswa.js — 100% Firebase Realtime Database & Auth
-// Fitur: Token Dinamis, Live Monitoring, Force Submit, Hybrid Auto-Save, Audio Listening, Esai, Bobot Soal, Dark Mode & Bukti PDF
+// Fitur: Token Dinamis, Jadwal Otomatis, Deteksi Login Ganda, Broadcast Realtime,
+//        Keyboard & Swipe, Toast Sisa Waktu, Penghitung Kata Esai, Review Pembahasan,
+//        Live Monitoring, Force Submit, Hybrid Auto-Save, Audio Listening, Esai, Bobot Soal, Dark Mode & Bukti PDF
 import { db, auth } from "./firebase-config.js";
 import {
   ref,
@@ -18,6 +20,16 @@ import {
 const STORAGE_KEY_EXAM = "CBT_EXAM_SESSION_FB_V1";
 const STORAGE_KEY_FONT = "CBT_FONT_SIZE_V1";
 const STORAGE_KEY_DARK = "CBT_DARK_MODE_V1";
+const STORAGE_KEY_DEVICE = "CBT_DEVICE_ID_V1";
+
+function getDeviceId() {
+  let id = localStorage.getItem(STORAGE_KEY_DEVICE);
+  if (!id) {
+    id = `DEV_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+    localStorage.setItem(STORAGE_KEY_DEVICE, id);
+  }
+  return id;
+}
 
 const EXAM_QUOTES = [
   { text: "Kesuksesan dimulai dari keberanian untuk mencoba dan kejujuran dalam setiap langkah.", author: "Semangat Ujian" },
@@ -31,13 +43,17 @@ let masterState = {
   isAktif: true,
   config: {
     durasi: 60,
+    kkm: 75,
     acakSoal: true,
     acakJawaban: true,
     hanyaSatuKali: true,
     tampilHasil: true,
+    tampilPembahasan: false,
     toleransiTab: 3,
     tokenAktif: false,
     tokenUjian: "",
+    jadwalStart: "",
+    jadwalEnd: "",
     multiJenjangAktif: true,
     daftarJenjang: ["Kelas 7", "Kelas 8", "Kelas 9"],
     statusPerJenjang: {},
@@ -51,6 +67,7 @@ let examSession = {
   active: false,
   submissionId: "",
   participantKey: "",
+  deviceId: getDeviceId(),
   nama: "",
   kelas: "",
   jenjang: "",
@@ -64,13 +81,18 @@ let examSession = {
   pelanggaran: 0,
   maxPelanggaran: 3,
   timerInterval: null,
-  isSubmitting: false
+  isSubmitting: false,
+  warned10: false,
+  warned5: false
 };
 
+let lastRincianFinal = [];
 let currentFontSize = Number(localStorage.getItem(STORAGE_KEY_FONT)) || 1.05;
 let guruModuleLoaded = false;
 let liveSyncTimeout = null;
 let liveForceUnsub = null;
+let liveBroadcastUnsub = null;
+let lastBroadcastTs = 0;
 
 const $ = (id) => document.getElementById(id);
 
@@ -126,6 +148,15 @@ function isSoalTerjawab(itemId) {
   return false;
 }
 
+function updateEsaiWordCount(text) {
+  const el = $("esaiWordCount");
+  if (!el) return;
+  const trimmed = String(text || "").trim();
+  const words = trimmed ? trimmed.split(/\s+/).length : 0;
+  const chars = String(text || "").length;
+  el.textContent = `${words} kata • ${chars} karakter`;
+}
+
 function applyFontSize() {
   document.documentElement.style.setProperty("--soal-font-size", `${currentFontSize.toFixed(2)}rem`);
   localStorage.setItem(STORAGE_KEY_FONT, currentFontSize.toFixed(2));
@@ -159,8 +190,10 @@ window.addEventListener("DOMContentLoaded", () => {
   applyDarkMode(localStorage.getItem(STORAGE_KEY_DARK) === "1");
   startAutoQuotes();
   bindUIEvents();
+  bindSwipeNavigation();
   listenNetworkStatus();
   listenMasterFirebase();
+  listenBroadcastGuru();
   cekResumeUjianLokal();
 
   onAuthStateChanged(auth, (user) => {
@@ -178,6 +211,12 @@ function bindUIEvents() {
     applyDarkMode(!document.body.classList.contains("dark-mode"));
   });
 
+  if ($("btnCloseBroadcast")) {
+    $("btnCloseBroadcast").addEventListener("click", () => {
+      $("broadcastBanner").classList.add("d-none");
+    });
+  }
+
   $("btnPrev").addEventListener("click", () => {
     if (examSession.currentIdx > 0) renderSoal(examSession.currentIdx - 1);
   });
@@ -190,12 +229,26 @@ function bindUIEvents() {
   $("btnSelesaiUjian").addEventListener("click", konfirmasiSelesai);
   $("btnKembaliUjian").addEventListener("click", kembaliKeUjianFullscreen);
   $("btnKembaliAwal").addEventListener("click", () => location.reload());
-  $("btnCetakBukti").addEventListener("click", () => window.print());
+  $("btnCetakBukti").addEventListener("click", () => {
+    document.body.classList.remove("printing-doc");
+    window.print();
+  });
 
-  // Input Esai
+  if ($("btnToggleReview")) {
+    $("btnToggleReview").addEventListener("click", () => {
+      const box = $("reviewJawabanContainer");
+      const hidden = box.classList.toggle("d-none");
+      $("btnToggleReview").innerHTML = hidden
+        ? `<i class="bi bi-journal-check me-1"></i> Lihat Pembahasan`
+        : `<i class="bi bi-eye-slash me-1"></i> Sembunyikan Pembahasan`;
+    });
+  }
+
+  // Input Esai + Penghitung Kata
   $("inputJawabanEsai").addEventListener("input", (e) => {
     const itemId = examSession.soalOrder[examSession.currentIdx];
     const val = e.target.value;
+    updateEsaiWordCount(val);
     if (val.trim()) examSession.jawaban[itemId] = val;
     else delete examSession.jawaban[itemId];
     renderNavigasiSoal();
@@ -269,6 +322,49 @@ function bindUIEvents() {
   });
 }
 
+// --- GESTUR SWIPE (MOBILE/TABLET) ---
+function bindSwipeNavigation() {
+  const area = $("soalSwipeArea");
+  if (!area) return;
+  let startX = 0;
+  let startY = 0;
+  area.addEventListener("touchstart", (e) => {
+    if (!examSession.active) return;
+    startX = e.changedTouches[0].clientX;
+    startY = e.changedTouches[0].clientY;
+  }, { passive: true });
+  area.addEventListener("touchend", (e) => {
+    if (!examSession.active) return;
+    const dx = e.changedTouches[0].clientX - startX;
+    const dy = e.changedTouches[0].clientY - startY;
+    if (Math.abs(dx) > 70 && Math.abs(dy) < 50) {
+      if (dx < 0 && examSession.currentIdx < examSession.soalOrder.length - 1) {
+        renderSoal(examSession.currentIdx + 1);
+      } else if (dx > 0 && examSession.currentIdx > 0) {
+        renderSoal(examSession.currentIdx - 1);
+      }
+    }
+  }, { passive: true });
+}
+
+// --- BROADCAST REALTIME DARI GURU ---
+function listenBroadcastGuru() {
+  if (liveBroadcastUnsub) liveBroadcastUnsub();
+  liveBroadcastUnsub = onValue(ref(db, "cbt_broadcast"), (snap) => {
+    const data = snap.val();
+    if (!data || !data.pesan || !data.timestamp) return;
+    if (data.timestamp <= lastBroadcastTs) return;
+    lastBroadcastTs = data.timestamp;
+    if (!examSession.active) return;
+    const banner = $("broadcastBanner");
+    const txt = $("broadcastText");
+    if (banner && txt) {
+      txt.textContent = data.pesan;
+      banner.classList.remove("d-none");
+    }
+  });
+}
+
 function listenNetworkStatus() {
   const update = () => {
     const el = $("badgeNetStatus");
@@ -307,6 +403,24 @@ function listenMasterFirebase() {
   );
 }
 
+function cekJadwalStatus(cfg) {
+  const now = Date.now();
+  const start = cfg.jadwalStart ? new Date(cfg.jadwalStart).getTime() : null;
+  const end = cfg.jadwalEnd ? new Date(cfg.jadwalEnd).getTime() : null;
+  if (start && now < start) {
+    return { allowed: false, text: `Ujian dibuka pada ${new Date(start).toLocaleString("id-ID")}` };
+  }
+  if (end && now > end) {
+    return { allowed: false, text: `Jadwal ujian telah berakhir (${new Date(end).toLocaleString("id-ID")})` };
+  }
+  if (start || end) {
+    const sTxt = start ? new Date(start).toLocaleString("id-ID") : "Sekarang";
+    const eTxt = end ? new Date(end).toLocaleString("id-ID") : "Tanpa Batas";
+    return { allowed: true, text: `Jadwal: ${sTxt} s/d ${eTxt}` };
+  }
+  return { allowed: true, text: "" };
+}
+
 function applyConfigToIdentitasUI() {
   const cfg = masterState.config || {};
   const boxJenjang = $("boxPilihJenjangSiswa");
@@ -330,6 +444,20 @@ function applyConfigToIdentitasUI() {
   const boxToken = $("boxTokenUjian");
   if (boxToken) boxToken.classList.toggle("d-none", !cfg.tokenAktif);
 
+  const jadwal = cekJadwalStatus(cfg);
+  const boxJadwal = $("boxJadwalInfo");
+  if (boxJadwal && $("textJadwalInfo")) {
+    if (jadwal.text) {
+      $("textJadwalInfo").textContent = jadwal.text;
+      boxJadwal.classList.remove("d-none");
+      boxJadwal.className = jadwal.allowed
+        ? "alert alert-secondary py-2 px-3 small mb-2 rounded-3"
+        : "alert alert-danger py-2 px-3 small mb-2 rounded-3";
+    } else {
+      boxJadwal.classList.add("d-none");
+    }
+  }
+
   onChangeJenjangSiswa();
 }
 
@@ -348,7 +476,8 @@ function onChangeJenjangSiswa() {
     ? masterState.soalAktif.filter((s) => !s.jenjang || s.jenjang === "Semua" || s.jenjang === jenjang)
     : masterState.soalAktif;
 
-  if (!masterState.isAktif) {
+  const jadwal = cekJadwalStatus(cfg);
+  if (!masterState.isAktif || !jadwal.allowed) {
     badge.className = "badge bg-danger-subtle text-danger";
     badge.textContent = "Ujian Ditutup";
   } else if (filtered.length > 0) {
@@ -376,6 +505,12 @@ async function mulaiUjian(e) {
 
   if (!masterState.isAktif) {
     Swal.fire("Ujian Belum Dibuka", "Saat ini guru sedang menutup akses ujian.", "warning");
+    return;
+  }
+
+  const jadwal = cekJadwalStatus(cfg);
+  if (!jadwal.allowed) {
+    Swal.fire("Di Luar Jadwal", jadwal.text, "warning");
     return;
   }
 
@@ -419,13 +554,26 @@ async function mulaiUjian(e) {
       }
     }
 
+    const myDeviceId = getDeviceId();
     const liveSnap = await get(ref(db, `cbt_live_sessions/${pKey}`));
     if (liveSnap.exists()) {
       const savedLive = liveSnap.val();
       if (savedLive && Array.isArray(savedLive.soalOrder) && savedLive.endTime > Date.now() && !savedLive.forceSubmit) {
+        // Deteksi Login Ganda (Perangkat Berbeda)
+        if (savedLive.deviceId && savedLive.deviceId !== myDeviceId) {
+          Swal.fire(
+            "Login Ganda Terdeteksi",
+            "Akun siswa ini sedang aktif mengerjakan ujian di perangkat lain. Hubungi pengawas jika Anda pindah perangkat.",
+            "error"
+          );
+          btn.disabled = false;
+          btn.innerHTML = origText;
+          return;
+        }
         examSession = {
           ...examSession,
           ...savedLive,
+          deviceId: myDeviceId,
           jawaban: savedLive.jawaban || {},
           ragu: savedLive.ragu || {},
           audioPlays: savedLive.audioPlays || {},
@@ -457,6 +605,7 @@ async function mulaiUjian(e) {
       active: true,
       submissionId: `SUB_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       participantKey: pKey,
+      deviceId: myDeviceId,
       nama,
       kelas,
       jenjang,
@@ -470,7 +619,9 @@ async function mulaiUjian(e) {
       pelanggaran: 0,
       maxPelanggaran: Number(cfg.toleransiTab || 3),
       timerInterval: null,
-      isSubmitting: false
+      isSubmitting: false,
+      warned10: false,
+      warned5: false
     };
 
     simpanExamStateLokal();
@@ -520,6 +671,7 @@ function syncLiveSessionToFirebase() {
     set(ref(db, `cbt_live_sessions/${examSession.participantKey}`), {
       participantKey: examSession.participantKey,
       submissionId: examSession.submissionId,
+      deviceId: examSession.deviceId || getDeviceId(),
       nama: examSession.nama,
       kelas: examSession.kelas,
       jenjang: examSession.jenjang || "Umum",
@@ -555,7 +707,14 @@ function cekResumeUjianLokal() {
     if (!raw) return;
     const saved = JSON.parse(raw);
     if (saved && saved.active && Array.isArray(saved.soalOrder) && saved.endTime > Date.now()) {
-      examSession = { ...examSession, ...saved, audioPlays: saved.audioPlays || {}, timerInterval: null, isSubmitting: false };
+      examSession = {
+        ...examSession,
+        ...saved,
+        deviceId: getDeviceId(),
+        audioPlays: saved.audioPlays || {},
+        timerInterval: null,
+        isSubmitting: false
+      };
       const checkReady = setInterval(() => {
         if (masterState.allSoal.length > 0) {
           clearInterval(checkReady);
@@ -632,7 +791,9 @@ function renderSoal(idx) {
 
   if (isEsai) {
     $("multiSelectHint").classList.add("d-none");
-    $("inputJawabanEsai").value = typeof examSession.jawaban[itemId] === "string" ? examSession.jawaban[itemId] : "";
+    const valEsai = typeof examSession.jawaban[itemId] === "string" ? examSession.jawaban[itemId] : "";
+    $("inputJawabanEsai").value = valEsai;
+    updateEsaiWordCount(valEsai);
   } else {
     const kunciArr = Array.isArray(soal.jawabanBenar) ? soal.jawabanBenar : Array.isArray(soal.kunci) ? soal.kunci : [];
     const isMulti = Boolean(soal.isMultiple || kunciArr.length > 1);
@@ -759,6 +920,18 @@ function updateTimerDisplay(sisaDetikParam) {
   const d = s % 60;
   $("timer").textContent = `${String(m).padStart(2, "0")} : ${String(d).padStart(2, "0")}`;
   $("headerTimer").classList.toggle("timer-danger", s > 0 && s <= 300);
+
+  // Toast Peringatan Sisa Waktu Kritis (10 menit & 5 menit)
+  if (examSession.active && window.Swal) {
+    if (s <= 600 && s > 300 && !examSession.warned10) {
+      examSession.warned10 = true;
+      Swal.fire({ toast: true, position: "top-end", icon: "warning", title: "Sisa waktu 10 menit!", showConfirmButton: false, timer: 4000 });
+    }
+    if (s <= 300 && s > 0 && !examSession.warned5) {
+      examSession.warned5 = true;
+      Swal.fire({ toast: true, position: "top-end", icon: "error", title: "Perhatian: Sisa waktu 5 menit lagi!", showConfirmButton: false, timer: 5000 });
+    }
+  }
 }
 
 function konfirmasiSelesai() {
@@ -780,6 +953,40 @@ function konfirmasiSelesai() {
   }).then((r) => {
     if (r.isConfirmed) kirimJawabanFinal(false);
   });
+}
+
+function renderReviewPembahasan(rincian) {
+  const box = $("listReviewJawaban");
+  const btn = $("btnToggleReview");
+  if (!box || !btn) return;
+  if (!masterState.config.tampilPembahasan) {
+    btn.classList.add("d-none");
+    return;
+  }
+  btn.classList.remove("d-none");
+  box.innerHTML = rincian.map((r) => {
+    const cls = r.tipe === "esai" ? "border-start border-4 border-info bg-light" : (r.isBenar ? "review-item-ok" : "review-item-err");
+    const statusBadge = r.tipe === "esai"
+      ? `<span class="badge bg-info text-dark">Esai</span>`
+      : (r.isBenar ? `<span class="badge bg-success">Benar</span>` : `<span class="badge bg-danger">Salah</span>`);
+    const soalObj = getSoalById(r.itemId) || {};
+    const pembahasanHtml = soalObj.pembahasan
+      ? `<div class="mt-2 pt-2 border-top small"><b>Pembahasan:</b> ${formatTeksSoalAman(soalObj.pembahasan)}</div>`
+      : "";
+    return `
+      <div class="p-3 rounded-3 mb-2 border ${cls}">
+        <div class="d-flex justify-content-between align-items-center mb-1">
+          <span class="fw-bold small">Soal No. ${r.no}</span>
+          ${statusBadge}
+        </div>
+        <div class="small mb-2">${formatTeksSoalAman(r.pertanyaan)}</div>
+        <div class="small">
+          <span class="me-3">Jawaban Anda: <b>${escapeHtml(r.jawabanSiswa)}</b></span>
+          <span>Kunci: <b class="text-success">${escapeHtml(r.kunciBenar)}</b></span>
+        </div>
+        ${pembahasanHtml}
+      </div>`;
+  }).join("");
 }
 
 async function kirimJawabanFinal(isAuto) {
@@ -845,6 +1052,7 @@ async function kirimJawabanFinal(isAuto) {
     };
   });
 
+  lastRincianFinal = rincian;
   const jumlahSalah = totalPG - jumlahBenar;
   const nilaiPG = totalBobotPG > 0 ? Math.round((skorBobotPG / totalBobotPG) * 100) : 0;
   const waktuSelesai = new Date().toLocaleString("id-ID");
@@ -885,6 +1093,7 @@ async function kirimJawabanFinal(isAuto) {
     $("section-ujian").classList.add("d-none");
     $("headerTimer").classList.add("d-none");
     $("examProgressWrap").classList.add("d-none");
+    $("broadcastBanner").classList.add("d-none");
     $("section-hasil").classList.remove("d-none");
     $("btnModeGuru").classList.remove("d-none");
 
@@ -901,6 +1110,8 @@ async function kirimJawabanFinal(isAuto) {
       $("detailSalah").textContent = jumlahSalah;
       $("lblInfoEsaiMenunggu").classList.toggle("d-none", !adaEsai);
     }
+
+    renderReviewPembahasan(lastRincianFinal);
   } catch (err) {
     examSession.isSubmitting = false;
     Swal.fire("Gagal Mengirim", "Koneksi bermasalah. Jawaban Anda masih aman di perangkat ini—silakan klik Selesai & Kirim lagi saat online.", "error");
@@ -1001,10 +1212,28 @@ const onFullscreenChange = () => {
   if (!isFs && examSession.active && !examSession.isSubmitting) handleViolationTrigger();
 };
 const onContextMenu = (e) => { if (examSession.active) e.preventDefault(); };
+
+// Anti-Curang + Navigasi Keyboard (Panah Kiri/Kanan, A-E, R)
 const onKeydown = (e) => {
   if (!examSession.active) return;
   if ((e.ctrlKey || e.metaKey) && ["c", "v", "x", "u", "p", "s", "a"].includes(e.key.toLowerCase())) e.preventDefault();
   if (e.key === "F12" || e.key === "PrintScreen") e.preventDefault();
+
+  const tag = (document.activeElement?.tagName || "").toLowerCase();
+  if (tag === "textarea" || tag === "input") return;
+
+  const key = e.key.toLowerCase();
+  if (e.key === "ArrowRight" && examSession.currentIdx < examSession.soalOrder.length - 1) {
+    renderSoal(examSession.currentIdx + 1);
+  } else if (e.key === "ArrowLeft" && examSession.currentIdx > 0) {
+    renderSoal(examSession.currentIdx - 1);
+  } else if (key === "r") {
+    toggleRaguSoal();
+  } else if (["a", "b", "c", "d", "e"].includes(key)) {
+    const idxMap = { a: 0, b: 1, c: 2, d: 3, e: 4 };
+    const cards = $("pilihanContainer")?.querySelectorAll(".option-card");
+    if (cards && cards[idxMap[key]]) cards[idxMap[key]].click();
+  }
 };
 
 function aktifkanAntiCurang() {
