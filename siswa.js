@@ -1,4 +1,5 @@
 // siswa.js — 100% Firebase Realtime Database & Auth (Tanpa GAS)
+// Fitur Proctoring: Token Dinamis, Live Monitoring, Force Submit & Hybrid Auto-Save
 import { db, auth } from "./firebase-config.js";
 import {
   ref,
@@ -34,6 +35,8 @@ let masterState = {
     hanyaSatuKali: true,
     tampilHasil: true,
     toleransiTab: 3,
+    tokenAktif: false,
+    tokenUjian: "",
     multiJenjangAktif: true,
     daftarJenjang: ["Kelas 7", "Kelas 8", "Kelas 9"],
     statusPerJenjang: {},
@@ -46,6 +49,7 @@ let masterState = {
 let examSession = {
   active: false,
   submissionId: "",
+  participantKey: "",
   nama: "",
   kelas: "",
   jenjang: "",
@@ -63,6 +67,8 @@ let examSession = {
 
 let currentFontSize = Number(localStorage.getItem(STORAGE_KEY_FONT)) || 1.05;
 let guruModuleLoaded = false;
+let liveSyncTimeout = null;
+let liveForceUnsub = null;
 
 // --- HELPER ---
 const $ = (id) => document.getElementById(id);
@@ -271,6 +277,12 @@ function applyConfigToIdentitasUI() {
       .join("");
     if (daftar.includes(prev)) selJenjang.value = prev;
   }
+
+  const boxToken = $("boxTokenUjian");
+  if (boxToken) {
+    boxToken.classList.toggle("d-none", !cfg.tokenAktif);
+  }
+
   onChangeJenjangSiswa();
 }
 
@@ -321,6 +333,16 @@ async function mulaiUjian(e) {
     return;
   }
 
+  // Validasi Token Ujian Dinamis
+  if (cfg.tokenAktif && String(cfg.tokenUjian || "").trim() !== "") {
+    const tokenInput = ($("inputTokenSiswa")?.value || "").trim().toUpperCase();
+    const tokenBenar = String(cfg.tokenUjian).trim().toUpperCase();
+    if (!tokenInput || tokenInput !== tokenBenar) {
+      Swal.fire("Token Salah", "Token ujian yang Anda masukkan tidak sesuai atau kosong.", "error");
+      return;
+    }
+  }
+
   if (jenjang && cfg.statusPerJenjang && cfg.statusPerJenjang[jenjang] === false) {
     Swal.fire("Ujian Ditutup", `Ujian untuk ${jenjang} sedang dinonaktifkan oleh guru.`, "warning");
     return;
@@ -341,7 +363,6 @@ async function mulaiUjian(e) {
   btn.innerHTML = `<span class="spinner-border spinner-border-sm me-2"></span>Menyiapkan Ujian...`;
 
   try {
-    // Cek 1 kali mengerjakan (opsional via node /cbt_locks agar tidak perlu .read semua jawaban)
     const pKey = makeParticipantKey(nama, kelas, jenjang);
     if (cfg.hanyaSatuKali !== false) {
       const doneSnap = await get(ref(db, `cbt_done_locks/${pKey}`));
@@ -349,6 +370,25 @@ async function mulaiUjian(e) {
         Swal.fire("Akses Ditolak", "Anda sudah pernah menyelesaikan ujian ini.", "error");
         btn.disabled = false;
         btn.innerHTML = origText;
+        return;
+      }
+    }
+
+    // Hybrid Resume: Cek apakah siswa punya sesi aktif di Firebase (pindah perangkat)
+    const liveSnap = await get(ref(db, `cbt_live_sessions/${pKey}`));
+    if (liveSnap.exists()) {
+      const savedLive = liveSnap.val();
+      if (savedLive && Array.isArray(savedLive.soalOrder) && savedLive.endTime > Date.now() && !savedLive.forceSubmit) {
+        examSession = {
+          ...examSession,
+          ...savedLive,
+          jawaban: savedLive.jawaban || {},
+          ragu: savedLive.ragu || {},
+          timerInterval: null,
+          isSubmitting: false
+        };
+        simpanExamStateLokal();
+        masukLayarUjian();
         return;
       }
     }
@@ -387,6 +427,7 @@ async function mulaiUjian(e) {
     };
 
     simpanExamStateLokal();
+    syncLiveSessionToFirebase();
     masukLayarUjian();
   } catch (err) {
     Swal.fire("Gagal Memulai", "Terjadi kendala koneksi: " + err.message, "error");
@@ -421,6 +462,46 @@ function masukLayarUjian() {
   aktifkanAntiCurang();
   mulaiTimerUjian();
   renderSoal(examSession.currentIdx);
+  listenForceSubmitDariGuru();
+}
+
+function syncLiveSessionToFirebase() {
+  if (!examSession.active || !examSession.participantKey || examSession.isSubmitting) return;
+  clearTimeout(liveSyncTimeout);
+  liveSyncTimeout = setTimeout(() => {
+    const dijawabCount = examSession.soalOrder.filter(
+      (id) => Array.isArray(examSession.jawaban[id]) && examSession.jawaban[id].length > 0
+    ).length;
+
+    set(ref(db, `cbt_live_sessions/${examSession.participantKey}`), {
+      participantKey: examSession.participantKey,
+      submissionId: examSession.submissionId,
+      nama: examSession.nama,
+      kelas: examSession.kelas,
+      jenjang: examSession.jenjang || "Umum",
+      currentIdx: examSession.currentIdx,
+      totalSoal: examSession.soalOrder.length,
+      dijawabCount,
+      pelanggaran: examSession.pelanggaran,
+      soalOrder: examSession.soalOrder,
+      opsiOrder: examSession.opsiOrder,
+      jawaban: examSession.jawaban,
+      ragu: examSession.ragu,
+      endTime: examSession.endTime,
+      lastActive: serverTimestamp(),
+      forceSubmit: false
+    }).catch(() => {});
+  }, 500);
+}
+
+function listenForceSubmitDariGuru() {
+  if (!examSession.participantKey) return;
+  if (liveForceUnsub) liveForceUnsub();
+  liveForceUnsub = onValue(ref(db, `cbt_live_sessions/${examSession.participantKey}/forceSubmit`), (snap) => {
+    if (snap.val() === true && examSession.active && !examSession.isSubmitting) {
+      kirimJawabanFinal(true);
+    }
+  });
 }
 
 function cekResumeUjianLokal() {
@@ -447,6 +528,7 @@ function simpanExamStateLokal() {
     const toSave = { ...examSession, timerInterval: null };
     localStorage.setItem(STORAGE_KEY_EXAM, JSON.stringify(toSave));
   } catch (e) {}
+  syncLiveSessionToFirebase();
 }
 
 function hapusExamStateLokal() {
@@ -718,6 +800,14 @@ async function kirimJawabanFinal(isAuto) {
     }
 
     hapusExamStateLokal();
+    if (examSession.participantKey) {
+      remove(ref(db, `cbt_live_sessions/${examSession.participantKey}`)).catch(() => {});
+    }
+    if (liveForceUnsub) {
+      liveForceUnsub();
+      liveForceUnsub = null;
+    }
+
     nonaktifkanAntiCurang();
     exitFullscreenSafe();
     Swal.close();
