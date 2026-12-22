@@ -192,7 +192,11 @@ function bindUIEvents() {
 
   // Tombol Mode Guru & Login
   $("btnModeGuru").addEventListener("click", () => {
-    new bootstrap.Modal($("modalLogin")).show();
+    if (window.bootstrap && window.bootstrap.Modal) {
+      window.bootstrap.Modal.getOrCreateInstance($("modalLogin")).show();
+    } else {
+      alert("Halaman sedang memuat komponen, silakan tunggu 1-2 detik lalu klik lagi.");
+    }
   });
   $("formLoginGuru").addEventListener("submit", prosesLoginGuru);
   $("btnModeSiswa").addEventListener("click", async () => {
