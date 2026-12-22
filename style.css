@@ -625,3 +625,52 @@ body.dark-mode .text-muted {
     border: 2px dashed #334155;
   }
 }
+/* === UPDATE: STAT CARD ICON & GRID KARTU KELAS === */
+.stat-icon-box {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.45rem;
+  flex-shrink: 0;
+}
+
+.jenjang-grid-card {
+  cursor: pointer;
+  border: 1.5px solid var(--border-color);
+  border-radius: 14px;
+  padding: 18px;
+  background: var(--card-bg);
+  transition: all 0.2s ease;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.jenjang-grid-card:hover {
+  border-color: var(--primary-color);
+  transform: translateY(-3px);
+  box-shadow: 0 12px 24px -10px rgba(67, 56, 202, 0.22);
+}
+
+.jenjang-grid-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.3rem;
+}
+
+body.dark-mode .jenjang-grid-card {
+  background: #1e293b;
+  border-color: #334155;
+}
+
+body.dark-mode .jenjang-grid-card:hover {
+  border-color: #818cf8;
+}
