@@ -1,5 +1,6 @@
 // guru.js — Panel Guru 100% Firebase Realtime Database (Lazy-loaded dari siswa.js)
-// Fitur: Token Dinamis, Live Monitoring, Force Submit, Audio Listening & Koreksi Manual Esai
+// Fitur: Token Dinamis, Live Monitoring, Force Submit, Audio Listening, Esai, Bobot Soal,
+//        Import Word/Excel/CSV, Export/Import JSON, Analisis Distraktor A-E & Export Excel (.xlsx)
 import { db } from "./firebase-config.js";
 import {
   ref,
@@ -17,8 +18,10 @@ let state = {
   arsipSoal: [],
   activeJenjang: "Kelas 7",
   parsedWordSoal: [],
+  parsedExcelSoal: [],
   initialized: false,
   mammothLoaded: false,
+  xlsxLoaded: false,
   searchQuery: { rekap: "", analisis: "", banksoal: "", arsipNilai: "", arsipSoal: "" },
   page: { rekap: 1, analisis: 1, arsipNilai: 1, arsipSoal: 1 },
   pageSize: { rekap: 10, analisis: 10, arsipNilai: 10, arsipSoal: 10 }
@@ -71,6 +74,17 @@ async function ensureMammothLoaded() {
     script.src = "https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js";
     script.onload = () => { state.mammothLoaded = true; resolve(); };
     script.onerror = () => reject(new Error("Gagal memuat library pembaca Word."));
+    document.head.appendChild(script);
+  });
+}
+
+async function ensureXLSXLoaded() {
+  if (state.xlsxLoaded && window.XLSX) return;
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
+    script.onload = () => { state.xlsxLoaded = true; resolve(); };
+    script.onerror = () => reject(new Error("Gagal memuat library Excel (SheetJS)."));
     document.head.appendChild(script);
   });
 }
@@ -221,7 +235,8 @@ function injectGuruHTML() {
             <div class="d-flex gap-2 flex-wrap align-items-center">
               <select id="filterJenjangRekap" class="form-select form-select-sm fw-bold" style="width:auto;"></select>
               <button id="btnArsipNilai" class="btn btn-warning btn-sm fw-bold text-dark"><i class="bi bi-archive me-1"></i>Arsipkan</button>
-              <button id="btnExportCSV" class="btn btn-success btn-sm fw-bold"><i class="bi bi-download me-1"></i>CSV</button>
+              <button id="btnExportXLSX" class="btn btn-success btn-sm fw-bold"><i class="bi bi-file-earmark-excel me-1"></i>Excel (.xlsx)</button>
+              <button id="btnExportCSV" class="btn btn-outline-success btn-sm fw-bold"><i class="bi bi-download me-1"></i>CSV</button>
               <button id="btnResetNilai" class="btn btn-danger btn-sm fw-bold"><i class="bi bi-trash me-1"></i>Reset</button>
             </div>
           </div>
@@ -279,11 +294,21 @@ function injectGuruHTML() {
       <!-- TAB ANALISIS -->
       <div id="tabGuruAnalisis" class="d-none">
         <div class="card card-cbt p-3 p-md-4">
-          <h6 class="fw-bold mb-3"><i class="bi bi-bar-chart-line-fill text-primary me-2"></i>Tingkat Keberhasilan Per Nomor Soal</h6>
+          <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+            <div>
+              <h6 class="fw-bold mb-0"><i class="bi bi-bar-chart-line-fill text-primary me-2"></i>Analisis Butir Soal &amp; Distraktor (A–E)</h6>
+              <small class="text-muted">Persentase sebaran pilihan siswa memudahkan evaluasi efektivitas pengecoh (distraktor).</small>
+            </div>
+          </div>
           ${tableControlBarHTML("analisis")}
           <div class="table-responsive">
             <table class="table table-bordered table-hover align-middle small text-center">
-              <thead class="table-light"><tr><th>NO SOAL</th><th>BENAR</th><th>SALAH</th><th>PERSENTASE</th><th>KATEGORI</th></tr></thead>
+              <thead class="table-light">
+                <tr>
+                  <th>NO SOAL</th><th>BENAR</th><th>SALAH</th><th>KETUNTASAN</th>
+                  <th>A</th><th>B</th><th>C</th><th>D</th><th>E</th><th>KATEGORI</th>
+                </tr>
+              </thead>
               <tbody id="bodyStatAnalisis"></tbody>
             </table>
           </div>
@@ -296,12 +321,16 @@ function injectGuruHTML() {
           <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
             <div>
               <h6 class="fw-bold mb-0"><i class="bi bi-journal-text text-primary me-2"></i>Manajemen Bank Soal (Firebase Realtime)</h6>
-              <small class="text-muted">Mendukung PG, PG Kompleks, Esai, Gambar &amp; Audio Stimulus.</small>
+              <small class="text-muted">Mendukung PG, PG Kompleks, Esai, Bobot Soal, Gambar, Audio, Word, Excel &amp; JSON.</small>
             </div>
             <div class="d-flex gap-2 flex-wrap">
               <button id="btnBukaTambahSoal" class="btn btn-success btn-sm fw-bold"><i class="bi bi-plus-circle me-1"></i>Tambah Soal</button>
               <button id="btnBukaImportWord" class="btn btn-primary btn-sm fw-bold"><i class="bi bi-file-earmark-word me-1"></i>Import Word</button>
-              <button id="btnArsipBankSoal" class="btn btn-warning btn-sm fw-bold text-dark"><i class="bi bi-archive me-1"></i>Arsipkan Soal</button>
+              <button id="btnBukaImportExcel" class="btn btn-outline-success btn-sm fw-bold"><i class="bi bi-file-earmark-excel me-1"></i>Import Excel/CSV</button>
+              <button id="btnExportJSON" class="btn btn-outline-dark btn-sm fw-bold"><i class="bi bi-filetype-json me-1"></i>Export JSON</button>
+              <button id="btnImportJSON" class="btn btn-outline-primary btn-sm fw-bold"><i class="bi bi-upload me-1"></i>Import JSON</button>
+              <input type="file" id="inputImportJSONFile" accept=".json" class="d-none">
+              <button id="btnArsipBankSoal" class="btn btn-warning btn-sm fw-bold text-dark"><i class="bi bi-archive me-1"></i>Arsipkan</button>
             </div>
           </div>
           <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
@@ -381,16 +410,20 @@ function injectGuruHTML() {
             <form id="formSoalEditor">
               <input type="hidden" id="editSoalId">
               <div class="row g-2 mb-3">
-                <div class="col-sm-6">
+                <div class="col-sm-5">
                   <label class="form-label small fw-bold">Jenjang</label>
                   <select id="soalJenjangSelect" class="form-select form-select-sm fw-bold"></select>
                 </div>
-                <div class="col-sm-6">
+                <div class="col-sm-4">
                   <label class="form-label small fw-bold">Tipe Soal</label>
                   <select id="soalTipeSelect" class="form-select form-select-sm fw-bold">
                     <option value="pg">Pilihan Ganda / PG Kompleks</option>
                     <option value="esai">Uraian / Esai Singkat</option>
                   </select>
+                </div>
+                <div class="col-sm-3">
+                  <label class="form-label small fw-bold">Bobot Nilai</label>
+                  <input type="number" id="soalBobotInput" class="form-control form-control-sm fw-bold" min="0.5" step="0.5" value="1">
                 </div>
               </div>
               <div class="mb-3">
@@ -441,7 +474,10 @@ function injectGuruHTML() {
             <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
           </div>
           <div class="modal-body p-4">
-            <div class="alert alert-info small py-2">Format: <code>1. Pertanyaan</code>, opsi <code>A. ...</code> s/d <code>E. ...</code>, kunci <code>Kunci: A</code> (atau <code>Kunci: A, C</code>).</div>
+            <div class="alert alert-info small py-2 d-flex justify-content-between align-items-center flex-wrap gap-2">
+              <span>Format: <code>1. Pertanyaan</code>, opsi <code>A. ...</code> s/d <code>E. ...</code>, kunci <code>Kunci: A</code></span>
+              <button type="button" id="btnDownloadTplWord" class="btn btn-sm btn-light border fw-bold"><i class="bi bi-download me-1"></i>Template (.txt)</button>
+            </div>
             <div class="row g-2 mb-3">
               <div class="col-sm-6"><input type="file" id="fileWordInput" class="form-control form-control-sm" accept=".docx"></div>
               <div class="col-sm-6"><select id="importWordJenjang" class="form-select form-select-sm fw-bold"></select></div>
@@ -451,6 +487,32 @@ function injectGuruHTML() {
           <div class="modal-footer">
             <button type="button" class="btn btn-light btn-sm" data-bs-dismiss="modal">Batal</button>
             <button type="button" id="btnProsesUploadWord" class="btn btn-success btn-sm fw-bold d-none">Unggah ke Firebase</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL IMPORT EXCEL / CSV -->
+    <div class="modal fade" id="modalImportExcel" tabindex="-1">
+      <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+        <div class="modal-content border-0 shadow rounded-4">
+          <div class="modal-header bg-success text-white">
+            <h6 class="modal-title fw-bold"><i class="bi bi-file-earmark-excel me-1"></i>Import Soal dari Excel (.xlsx) / CSV</h6>
+            <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+          </div>
+          <div class="modal-body p-4">
+            <div class="alert alert-success small py-2 d-flex justify-content-between align-items-center flex-wrap gap-2">
+              <span>Kolom: <code>Jenjang, Tipe, Pertanyaan, OpsiA..OpsiE, Kunci, Bobot</code></span>
+              <button type="button" id="btnDownloadTplExcel" class="btn btn-sm btn-light border fw-bold"><i class="bi bi-download me-1"></i>Template Excel</button>
+            </div>
+            <div class="mb-3">
+              <input type="file" id="fileExcelInput" class="form-control form-control-sm" accept=".xlsx,.xls,.csv">
+            </div>
+            <div id="previewExcelBox" class="small text-muted">Pilih file .xlsx / .csv untuk melihat pratinjau.</div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-light btn-sm" data-bs-dismiss="modal">Batal</button>
+            <button type="button" id="btnProsesUploadExcel" class="btn btn-success btn-sm fw-bold d-none">Unggah ke Firebase</button>
           </div>
         </div>
       </div>
@@ -540,6 +602,7 @@ function bindGuruEvents() {
   });
 
   $("filterJenjangRekap").addEventListener("change", () => { state.page.rekap = 1; renderTabelRekap(); });
+  $("btnExportXLSX").addEventListener("click", exportRekapXLSX);
   $("btnExportCSV").addEventListener("click", exportRekapCSV);
   $("btnResetNilai").addEventListener("click", resetNilaiAktif);
   $("btnArsipNilai").addEventListener("click", arsipkanNilaiAktif);
@@ -548,9 +611,26 @@ function bindGuruEvents() {
   $("btnBukaTambahSoal").addEventListener("click", () => bukaModalSoal(null));
   $("btnTambahOpsiBaris").addEventListener("click", () => tambahBarisOpsi("", false, ""));
   $("formSoalEditor").addEventListener("submit", simpanSoalKeFirebase);
+
   $("btnBukaImportWord").addEventListener("click", bukaModalImportWord);
   $("fileWordInput").addEventListener("change", handleFileWordChange);
   $("btnProsesUploadWord").addEventListener("click", uploadWordKeFirebase);
+  $("btnDownloadTplWord").addEventListener("click", downloadTemplateWord);
+
+  $("btnBukaImportExcel").addEventListener("click", () => {
+    $("fileExcelInput").value = "";
+    $("previewExcelBox").textContent = "Pilih file .xlsx / .csv untuk melihat pratinjau.";
+    $("btnProsesUploadExcel").classList.add("d-none");
+    state.parsedExcelSoal = [];
+    new bootstrap.Modal($("modalImportExcel")).show();
+  });
+  $("fileExcelInput").addEventListener("change", handleFileExcelChange);
+  $("btnProsesUploadExcel").addEventListener("click", uploadExcelKeFirebase);
+  $("btnDownloadTplExcel").addEventListener("click", downloadTemplateExcel);
+
+  $("btnExportJSON").addEventListener("click", exportBankSoalJSON);
+  $("btnImportJSON").addEventListener("click", () => $("inputImportJSONFile").click());
+  $("inputImportJSONFile").addEventListener("change", importBankSoalJSON);
 }
 
 function renderByKey(k) {
@@ -571,14 +651,12 @@ function paginateSlice(list, key) {
   return { start, items: list.slice(start, start + size) };
 }
 
-// --- KOREKSI MANUAL ESAI ---
 function renderKoreksiEsai() {
   const box = $("listKoreksiEsai");
   const cnt = $("statKoreksiCount");
   if (!box || !cnt) return;
   const pending = state.nilai.filter((n) => n.statusKoreksi === "menunggu" || (n.rincian || []).some((r) => r.tipe === "esai"));
-  const menungguCount = state.nilai.filter((n) => n.statusKoreksi === "menunggu").length;
-  cnt.textContent = menungguCount;
+  cnt.textContent = state.nilai.filter((n) => n.statusKoreksi === "menunggu").length;
 
   if (!pending.length) {
     box.innerHTML = `<div class="text-center text-muted py-4">Tidak ada jawaban esai yang perlu dikoreksi.</div>`;
@@ -722,30 +800,85 @@ function renderTabelRekap() {
   });
 }
 
+// --- ANALISIS BUTIR SOAL & DISTRAKTOR (A-E) ---
 function renderAnalisisSoal() {
   const tbody = $("bodyStatAnalisis");
   if (!tbody) return;
   const list = state.nilai;
   const maxSoal = list.reduce((m, s) => Math.max(m, (s.rincian || []).length), 0);
   if (!list.length || !maxSoal) {
-    tbody.innerHTML = `<tr><td colspan="5" class="text-center text-muted py-3">Belum ada data pengerjaan.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="10" class="text-center text-muted py-3">Belum ada data pengerjaan.</td></tr>`;
     return;
   }
 
   const benarArr = Array(maxSoal).fill(0);
-  list.forEach((s) => (s.rincian || []).forEach((r, idx) => { if (r.isBenar) benarArr[idx]++; }));
+  const distArr = Array.from({ length: maxSoal }, () => ({ A: 0, B: 0, C: 0, D: 0, E: 0 }));
+
+  list.forEach((s) => (s.rincian || []).forEach((r, idx) => {
+    if (r.isBenar) benarArr[idx]++;
+    if (r.tipe !== "esai" && r.jawabanSiswa && r.jawabanSiswa !== "-") {
+      String(r.jawabanSiswa).split(/[\s,]+/).forEach((h) => {
+        if (distArr[idx][h] !== undefined) distArr[idx][h]++;
+      });
+    }
+  }));
 
   const q = state.searchQuery.analisis;
+  const total = list.length;
   const rows = benarArr.map((b, idx) => {
-    const s = list.length - b;
-    const pct = Math.round((b / list.length) * 100);
+    const s = total - b;
+    const pct = Math.round((b / total) * 100);
     const katLabel = pct >= 70 ? "Mudah" : pct >= 30 ? "Sedang" : "Sukar";
     const kat = pct >= 70 ? `<span class="badge bg-success">Mudah</span>` : pct >= 30 ? `<span class="badge bg-warning text-dark">Sedang</span>` : `<span class="badge bg-danger">Sukar</span>`;
-    return { label: `Soal ${idx + 1}`, b, s, pct, kat, katLabel };
+    const d = distArr[idx];
+    const fmt = (cnt) => `${Math.round((cnt / total) * 100)}%`;
+    return { label: `Soal ${idx + 1}`, b, s, pct, kat, katLabel, A: fmt(d.A), B: fmt(d.B), C: fmt(d.C), D: fmt(d.D), E: fmt(d.E) };
   }).filter((r) => !q || `${r.label} ${r.katLabel}`.toLowerCase().includes(q));
 
   const { items } = paginateSlice(rows, "analisis");
-  tbody.innerHTML = items.map((r) => `<tr><td class="fw-bold">${r.label}</td><td class="text-success fw-bold">${r.b}</td><td class="text-danger fw-bold">${r.s}</td><td class="fw-bold">${r.pct}%</td><td>${r.kat}</td></tr>`).join("");
+  tbody.innerHTML = items.map((r) => `
+    <tr>
+      <td class="fw-bold">${r.label}</td>
+      <td class="text-success fw-bold">${r.b}</td>
+      <td class="text-danger fw-bold">${r.s}</td>
+      <td class="fw-bold">${r.pct}%</td>
+      <td>${r.A}</td><td>${r.B}</td><td>${r.C}</td><td>${r.D}</td><td>${r.E}</td>
+      <td>${r.kat}</td>
+    </tr>`).join("");
+}
+
+// --- EXPORT EXCEL (.xlsx) RAPI DENGAN SHEETJS ---
+async function exportRekapXLSX() {
+  if (!state.nilai.length) return Swal.fire("Kosong", "Belum ada data nilai untuk diekspor.", "info");
+  try {
+    await ensureXLSXLoaded();
+    const filterJ = $("filterJenjangRekap").value;
+    const data = state.nilai
+      .filter((n) => filterJ === "ALL" || n.jenjang === filterJ)
+      .map((s, i) => ({
+        No: i + 1,
+        Nama: s.nama,
+        Jenjang: s.jenjang,
+        Kelas: s.kelas,
+        Waktu: s.waktu,
+        "Benar PG": s.benar,
+        "Salah PG": s.salah,
+        "Nilai PG": s.nilaiPG ?? s.nilai,
+        "Nilai Esai": s.nilaiEsai || 0,
+        Pelanggaran: s.pelanggaran || 0,
+        "Nilai Akhir": s.nilai
+      }));
+    const ws = window.XLSX.utils.json_to_sheet(data);
+    ws["!cols"] = [
+      { wch: 5 }, { wch: 26 }, { wch: 12 }, { wch: 10 }, { wch: 20 },
+      { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 12 }
+    ];
+    const wb = window.XLSX.utils.book_new();
+    window.XLSX.utils.book_append_sheet(wb, ws, "Rekap Nilai CBT");
+    window.XLSX.writeFile(wb, `Rekap_Nilai_CBT_${filterJ}.xlsx`);
+  } catch (err) {
+    Swal.fire("Gagal Export", err.message, "error");
+  }
 }
 
 function exportRekapCSV() {
@@ -771,6 +904,39 @@ async function arsipkanNilaiAktif() {
   if (!label) return;
   await set(ref(db, `cbt_arsip_nilai/ARS_${Date.now()}`), { label, tgl: new Date().toLocaleString("id-ID"), items: state.nilai });
   Swal.fire("Tersimpan", "Nilai berhasil diarsipkan.", "success");
+}
+
+// --- EXPORT & IMPORT BANK SOAL (JSON) ---
+function exportBankSoalJSON() {
+  if (!state.master.allSoal.length) return Swal.fire("Kosong", "Belum ada soal untuk diekspor.", "info");
+  const blob = new Blob([JSON.stringify(state.master.allSoal, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `Bank_Soal_CBT_${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+}
+
+async function importBankSoalJSON(e) {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  try {
+    const parsed = JSON.parse(await file.text());
+    if (!Array.isArray(parsed) || !parsed.length) throw new Error("Format JSON tidak valid atau kosong.");
+    const ok = await Swal.fire({
+      title: `Import ${parsed.length} soal dari JSON?`,
+      text: "Soal akan ditambahkan ke bank soal yang ada.",
+      icon: "question",
+      showCancelButton: true,
+      confirmButtonText: "Ya, Import"
+    });
+    if (!ok.isConfirmed) return;
+    await set(ref(db, "cbt_master/allSoal"), [...state.master.allSoal, ...parsed]);
+    renderBankSoal();
+    Swal.fire("Berhasil", `${parsed.length} soal berhasil diimpor.`, "success");
+  } catch (err) {
+    Swal.fire("Gagal Import JSON", err.message, "error");
+  }
 }
 
 function renderBankSoal() {
@@ -803,12 +969,14 @@ function renderBankSoal() {
     const isEsai = s.tipe === "esai";
     const kunci = Array.isArray(s.jawabanBenar) ? s.jawabanBenar : Array.isArray(s.kunci) ? s.kunci : [0];
     const pilImgs = s.pilihanImages || [];
+    const bobot = Number(s.bobot) || 1;
     return `
       <div class="card card-cbt p-3 mb-3">
         <div class="d-flex justify-content-between align-items-center border-bottom pb-2 mb-2">
           <div>
             <span class="fw-bold text-primary">Soal No. ${idx + 1}</span>
             <span class="badge bg-info-subtle text-info-emphasis ms-2">${escapeHtml(s.jenjang || "Semua")}</span>
+            <span class="badge bg-secondary-subtle text-secondary ms-1">Bobot: ${bobot}</span>
             ${isEsai ? `<span class="badge bg-warning text-dark ms-1">Esai</span>` : ""}
             ${s.audioUrl ? `<span class="badge bg-primary-subtle text-primary ms-1"><i class="bi bi-headphones"></i> Audio (${s.maxAudioPlay || 2}x)</span>` : ""}
           </div>
@@ -848,6 +1016,7 @@ function bukaModalSoal(itemId) {
     $("editSoalId").value = s.itemId;
     $("soalJenjangSelect").value = s.jenjang || "Semua";
     $("soalTipeSelect").value = s.tipe === "esai" ? "esai" : "pg";
+    $("soalBobotInput").value = Number(s.bobot) || 1;
     $("soalTeksInput").innerHTML = s.pertanyaan || "";
     $("soalAudioUrlInput").value = s.audioUrl || "";
     $("soalMaxAudioInput").value = s.maxAudioPlay || 2;
@@ -860,6 +1029,7 @@ function bukaModalSoal(itemId) {
     $("editSoalId").value = "";
     $("soalJenjangSelect").value = daftar.includes(state.activeJenjang) ? state.activeJenjang : "Semua";
     $("soalTipeSelect").value = "pg";
+    $("soalBobotInput").value = 1;
     $("soalTeksInput").innerHTML = "";
     $("soalAudioUrlInput").value = "";
     $("soalMaxAudioInput").value = 2;
@@ -909,6 +1079,7 @@ async function simpanSoalKeFirebase(e) {
   try {
     const id = $("editSoalId").value || `Q_${Date.now()}`;
     const tipe = $("soalTipeSelect").value;
+    const bobot = Math.max(0.5, Number($("soalBobotInput").value) || 1);
     const file = $("soalImgInput").files[0];
     const imageUrl = file ? await compressImageToWebP(file) : $("soalImgExisting").value || "";
     const audioUrl = ($("soalAudioUrlInput").value || "").trim();
@@ -934,6 +1105,7 @@ async function simpanSoalKeFirebase(e) {
       itemId: id,
       jenjang: $("soalJenjangSelect").value,
       tipe,
+      bobot,
       pertanyaan: $("soalTeksInput").innerHTML.trim(),
       audioUrl,
       maxAudioPlay,
@@ -1036,6 +1208,113 @@ function renderArsipSoal() {
   }));
 }
 
+// --- TEMPLATE WORD & EXCEL ---
+function downloadTemplateWord() {
+  const contoh = [
+    "1. Kalimat utama pada paragraf tersebut terdapat pada kalimat ke-...",
+    "A. pertama",
+    "B. kedua",
+    "C. ketiga",
+    "D. keempat",
+    "Kunci: A",
+    "",
+    "2. Manakah yang termasuk majas personifikasi? (PG Kompleks)",
+    "A. Ombak berkejar-kejaran di tepi pantai.",
+    "B. Wajahnya bagaikan bulan purnama.",
+    "C. Daun kelapa melambai-lambai ditiup angin.",
+    "D. Suaranya menggelegar membelah angkasa.",
+    "Kunci: A, C"
+  ].join("\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([contoh], { type: "text/plain;charset=utf-8" }));
+  a.download = "Template_Soal_Word.txt";
+  a.click();
+}
+
+async function downloadTemplateExcel() {
+  try {
+    await ensureXLSXLoaded();
+    const rows = [
+      {
+        Jenjang: "Kelas 7",
+        Tipe: "pg",
+        Pertanyaan: "Sinonim kata 'gigih' adalah...",
+        OpsiA: "Malas",
+        OpsiB: "Tekun",
+        OpsiC: "Ragu",
+        OpsiD: "Takut",
+        OpsiE: "",
+        Kunci: "B",
+        Bobot: 1
+      },
+      {
+        Jenjang: "Kelas 7",
+        Tipe: "esai",
+        Pertanyaan: "Jelaskan pengertian teks deskripsi!",
+        OpsiA: "",
+        OpsiB: "",
+        OpsiC: "",
+        OpsiD: "",
+        OpsiE: "",
+        Kunci: "",
+        Bobot: 2
+      }
+    ];
+    const ws = window.XLSX.utils.json_to_sheet(rows);
+    const wb = window.XLSX.utils.book_new();
+    window.XLSX.utils.book_append_sheet(wb, ws, "Template Soal");
+    window.XLSX.writeFile(wb, "Template_Import_Soal_CBT.xlsx");
+  } catch (err) {
+    Swal.fire("Gagal", err.message, "error");
+  }
+}
+
+async function handleFileExcelChange(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  $("previewExcelBox").textContent = "Membaca file Excel/CSV...";
+  try {
+    await ensureXLSXLoaded();
+    const wb = window.XLSX.read(await file.arrayBuffer(), { type: "array" });
+    const rows = window.XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
+    const map = { A: 0, B: 1, C: 2, D: 3, E: 4 };
+    const list = rows.map((r, idx) => {
+      const tipe = String(r.Tipe || "pg").trim().toLowerCase() === "esai" ? "esai" : "pg";
+      const pilihan = tipe === "esai" ? [] : [r.OpsiA, r.OpsiB, r.OpsiC, r.OpsiD, r.OpsiE].filter((x) => x !== undefined && String(x).trim() !== "").map(String);
+      const ks = String(r.Kunci || "A").toUpperCase().split(/[\s,]+/).filter((h) => map[h] !== undefined);
+      const kunci = tipe === "esai" ? [] : (ks.length ? ks.map((h) => map[h]) : [0]);
+      return {
+        itemId: `Q_${Date.now()}_${idx}`,
+        jenjang: String(r.Jenjang || "Semua").trim(),
+        tipe,
+        bobot: Math.max(0.5, Number(r.Bobot) || 1),
+        pertanyaan: String(r.Pertanyaan || "").trim(),
+        audioUrl: "",
+        maxAudioPlay: 2,
+        pilihan,
+        pilihanImages: [],
+        jawabanBenar: kunci,
+        isMultiple: kunci.length > 1,
+        imageUrl: ""
+      };
+    }).filter((s) => s.pertanyaan);
+
+    state.parsedExcelSoal = list;
+    $("previewExcelBox").innerHTML = `<b class="text-success">${list.length} soal terbaca siap diunggah.</b>`;
+    $("btnProsesUploadExcel").classList.toggle("d-none", list.length === 0);
+  } catch (err) {
+    $("previewExcelBox").textContent = "Gagal membaca file: " + err.message;
+  }
+}
+
+async function uploadExcelKeFirebase() {
+  if (!state.parsedExcelSoal.length) return;
+  await set(ref(db, "cbt_master/allSoal"), [...state.master.allSoal, ...state.parsedExcelSoal]);
+  bootstrap.Modal.getInstance($("modalImportExcel")).hide();
+  renderBankSoal();
+  Swal.fire("Berhasil", `${state.parsedExcelSoal.length} soal dari Excel/CSV berhasil diunggah.`, "success");
+}
+
 async function bukaModalImportWord() {
   const daftar = getDaftarJenjang();
   $("importWordJenjang").innerHTML = `<option value="Semua">Semua Jenjang</option>` + daftar.map((j) => `<option value="${escapeHtml(j)}">${escapeHtml(j)}</option>`).join("");
@@ -1079,7 +1358,7 @@ async function handleFileWordChange(e) {
 async function uploadWordKeFirebase() {
   if (!state.parsedWordSoal.length) return;
   const jenjang = $("importWordJenjang").value;
-  const tambahan = state.parsedWordSoal.map((s, idx) => ({ ...s, itemId: `Q_${Date.now()}_${idx}`, jenjang, tipe: "pg", audioUrl: "", maxAudioPlay: 2, isMultiple: s.jawabanBenar.length > 1, imageUrl: "", pilihanImages: [] }));
+  const tambahan = state.parsedWordSoal.map((s, idx) => ({ ...s, itemId: `Q_${Date.now()}_${idx}`, jenjang, tipe: "pg", bobot: 1, audioUrl: "", maxAudioPlay: 2, isMultiple: s.jawabanBenar.length > 1, imageUrl: "", pilihanImages: [] }));
   await set(ref(db, "cbt_master/allSoal"), [...state.master.allSoal, ...tambahan]);
   bootstrap.Modal.getInstance($("modalImportWord")).hide();
   renderBankSoal();
