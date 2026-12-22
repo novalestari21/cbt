@@ -1,7 +1,7 @@
 // siswa.js — 100% Firebase Realtime Database & Auth
 // Fitur: Token Dinamis, Jadwal Otomatis, Deteksi Login Ganda, Broadcast Realtime,
 //        Keyboard & Swipe, Toast Sisa Waktu, Penghitung Kata Esai, Review Pembahasan,
-//        Live Monitoring, Force Submit, Hybrid Auto-Save, Audio Listening, Esai, Bobot Soal, Dark Mode & Bukti PDF
+//        Live Monitoring, Force Submit, Hybrid Auto-Save, Audio Listening, Esai, Bobot Otomatis/Manual, Dark Mode & Bukti PDF
 import { db, auth } from "./firebase-config.js";
 import {
   ref,
@@ -54,6 +54,7 @@ let masterState = {
     tokenUjian: "",
     jadwalStart: "",
     jadwalEnd: "",
+    bobotOtomatisAktif: true,
     multiJenjangAktif: true,
     daftarJenjang: ["Kelas 7", "Kelas 8", "Kelas 9"],
     statusPerJenjang: {},
@@ -1054,7 +1055,10 @@ async function kirimJawabanFinal(isAuto) {
 
   lastRincianFinal = rincian;
   const jumlahSalah = totalPG - jumlahBenar;
-  const nilaiPG = totalBobotPG > 0 ? Math.round((skorBobotPG / totalBobotPG) * 100) : 0;
+  const useBobotOtomatis = masterState.config.bobotOtomatisAktif === true;
+  const nilaiPG = useBobotOtomatis
+    ? (totalPG > 0 ? Math.round((jumlahBenar / totalPG) * 100) : 0)
+    : (totalBobotPG > 0 ? Math.round((skorBobotPG / totalBobotPG) * 100) : 0);
   const waktuSelesai = new Date().toLocaleString("id-ID");
 
   const payload = {
