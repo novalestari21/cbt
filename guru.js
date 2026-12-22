@@ -1,4 +1,5 @@
 // guru.js — Panel Guru 100% Firebase Realtime Database (Lazy-loaded dari siswa.js)
+// Fitur Proctoring: Token Dinamis, Live Monitoring, Force Submit & Reset Kunci
 import { db } from "./firebase-config.js";
 import {
   ref,
@@ -11,6 +12,7 @@ import {
 let state = {
   master: null,
   nilai: [],
+  liveSessions: [],
   arsipNilai: [],
   arsipSoal: [],
   activeJenjang: "Kelas 7",
@@ -159,6 +161,11 @@ function listenGuruDataRealtime() {
     renderTabelRekap();
     renderAnalisisSoal();
   });
+  onValue(ref(db, "cbt_live_sessions"), (snap) => {
+    const val = snap.val() || {};
+    state.liveSessions = Object.values(val).sort((a, b) => (b.lastActive || 0) - (a.lastActive || 0));
+    renderLiveMonitor();
+  });
   onValue(ref(db, "cbt_arsip_nilai"), (snap) => {
     const val = snap.val() || {};
     state.arsipNilai = Object.entries(val).map(([id, item]) => ({ id, ...item }));
@@ -173,6 +180,7 @@ function listenGuruDataRealtime() {
 
 function renderAllGuruViews() {
   renderTabelRekap();
+  renderLiveMonitor();
   renderAnalisisSoal();
   renderSettingUjian();
   renderBankSoal();
@@ -191,6 +199,7 @@ function injectGuruHTML() {
       </div>
       <div class="py-2">
         <button class="sidebar-menu-btn active" data-tab="rekap"><i class="bi bi-bar-chart fs-5"></i><span class="menu-text">Rekap Nilai</span></button>
+        <button class="sidebar-menu-btn" data-tab="live"><i class="bi bi-broadcast text-success fs-5"></i><span class="menu-text">Live Monitor</span></button>
         <button class="sidebar-menu-btn" data-tab="analisis"><i class="bi bi-pie-chart-fill fs-5"></i><span class="menu-text">Analisis Soal</span></button>
         <button class="sidebar-menu-btn" data-tab="banksoal"><i class="bi bi-journal-text fs-5"></i><span class="menu-text">Bank Soal</span></button>
         <button class="sidebar-menu-btn" data-tab="setting"><i class="bi bi-sliders fs-5"></i><span class="menu-text">Setting Ujian</span></button>
@@ -223,6 +232,29 @@ function injectGuruHTML() {
                 <tr><th>NO</th><th>NAMA</th><th>JENJANG & KELAS</th><th>WAKTU</th><th>BENAR</th><th>SALAH</th><th>PELANGGARAN</th><th>NILAI</th><th>AKSI</th></tr>
               </thead>
               <tbody id="bodyNilaiGuru"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB LIVE MONITOR -->
+      <div id="tabGuruLive" class="d-none">
+        <div class="card card-cbt p-3 p-md-4">
+          <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+            <div>
+              <h6 class="fw-bold mb-0"><i class="bi bi-broadcast text-success me-2"></i>Monitoring Peserta Aktif (Realtime)</h6>
+              <small class="text-muted">Memantau siswa yang sedang mengerjakan beserta progres dan pelanggaran tab.</small>
+            </div>
+            <span class="badge bg-success-subtle text-success fs-6 px-3 py-2 rounded-pill">
+              Aktif: <b id="statLiveCount">0</b>
+            </span>
+          </div>
+          <div class="table-responsive">
+            <table class="table table-hover align-middle small">
+              <thead class="table-light">
+                <tr><th>NO</th><th>NAMA</th><th>JENJANG &amp; KELAS</th><th>PROGRES</th><th>PELANGGARAN</th><th>AKSI</th></tr>
+              </thead>
+              <tbody id="bodyLiveMonitor"></tbody>
             </table>
           </div>
         </div>
@@ -275,6 +307,16 @@ function injectGuruHTML() {
             <div class="form-check form-switch mb-3 p-3 border rounded bg-light d-flex justify-content-between ps-3">
               <label class="form-check-label fw-bold small" for="cfgGlobalAktif">Status Ujian Global (Buka Akses Ujian)</label>
               <input class="form-check-input" type="checkbox" id="cfgGlobalAktif">
+            </div>
+            <div class="p-3 border rounded bg-light mb-3">
+              <div class="form-check form-switch d-flex justify-content-between ps-0 mb-2">
+                <label class="form-check-label fw-bold small" for="cfgTokenAktif"><i class="bi bi-key-fill text-primary me-1"></i>Wajibkan Token Ujian</label>
+                <input class="form-check-input" type="checkbox" id="cfgTokenAktif">
+              </div>
+              <div class="input-group input-group-sm">
+                <input type="text" id="cfgTokenUjian" class="form-control fw-bold text-uppercase" placeholder="Misal: A7K9P2">
+                <button type="button" id="btnGenerateToken" class="btn btn-outline-primary fw-bold"><i class="bi bi-arrow-clockwise me-1"></i>Acak Token</button>
+              </div>
             </div>
             <div class="row g-3 mb-3">
               <div class="col-sm-6"><label class="form-label small fw-bold">Durasi Default (Menit)</label><input type="number" id="cfgDurasi" class="form-control" min="1" required></div>
@@ -395,10 +437,10 @@ function bindGuruEvents() {
     btn.addEventListener("click", () => {
       document.querySelectorAll(".sidebar-menu-btn").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
-      ["tabGuruRekap", "tabGuruAnalisis", "tabGuruBankSoal", "tabGuruSetting", "tabGuruArsip"].forEach((id) =>
+      ["tabGuruRekap", "tabGuruLive", "tabGuruAnalisis", "tabGuruBankSoal", "tabGuruSetting", "tabGuruArsip"].forEach((id) =>
         $(id).classList.add("d-none")
       );
-      const map = { rekap: "tabGuruRekap", analisis: "tabGuruAnalisis", banksoal: "tabGuruBankSoal", setting: "tabGuruSetting", arsip: "tabGuruArsip" };
+      const map = { rekap: "tabGuruRekap", live: "tabGuruLive", analisis: "tabGuruAnalisis", banksoal: "tabGuruBankSoal", setting: "tabGuruSetting", arsip: "tabGuruArsip" };
       $(map[btn.dataset.tab]).classList.remove("d-none");
       if (window.innerWidth < 992) toggleSidebar();
     });
@@ -451,6 +493,13 @@ function bindGuruEvents() {
     });
   });
 
+  $("btnGenerateToken").addEventListener("click", () => {
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let tok = "";
+    for (let i = 0; i < 6; i++) tok += chars[Math.floor(Math.random() * chars.length)];
+    $("cfgTokenUjian").value = tok;
+  });
+
   $("filterJenjangRekap").addEventListener("change", () => { state.page.rekap = 1; renderTabelRekap(); });
   $("btnExportCSV").addEventListener("click", exportRekapCSV);
   $("btnResetNilai").addEventListener("click", resetNilaiAktif);
@@ -481,6 +530,54 @@ function paginateSlice(list, key) {
   if (info) info.textContent = `${state.page[key]}/${totalPages}`;
   const start = (state.page[key] - 1) * size;
   return { start, items: list.slice(start, start + size) };
+}
+
+// --- LIVE MONITORING PESERTA AKTIF ---
+function renderLiveMonitor() {
+  const tb = $("bodyLiveMonitor");
+  const cnt = $("statLiveCount");
+  if (!tb || !cnt) return;
+  const list = state.liveSessions || [];
+  cnt.textContent = list.length;
+
+  if (!list.length) {
+    tb.innerHTML = `<tr><td colspan="6" class="text-center text-muted py-3">Belum ada siswa yang sedang mengerjakan ujian.</td></tr>`;
+    return;
+  }
+
+  tb.innerHTML = list.map((s, i) => `
+    <tr>
+      <td>${i + 1}</td>
+      <td class="fw-bold">${escapeHtml(s.nama)}</td>
+      <td>${escapeHtml(s.jenjang)} • ${escapeHtml(s.kelas)}</td>
+      <td><span class="badge bg-primary-subtle text-primary">${s.dijawabCount || 0} / ${s.totalSoal || 0} terjawab</span> <small class="text-muted">(No. ${(s.currentIdx || 0) + 1})</small></td>
+      <td><span class="badge ${(s.pelanggaran || 0) > 0 ? "bg-danger" : "bg-success"}">${s.pelanggaran || 0}x</span></td>
+      <td class="d-flex gap-1">
+        <button class="btn btn-warning btn-sm py-0 px-2 fw-bold btn-force-submit" data-key="${escapeHtml(s.participantKey)}" title="Paksa Kumpulkan"><i class="bi bi-send-check"></i> Paksa</button>
+        <button class="btn btn-outline-danger btn-sm py-0 px-2 btn-reset-live" data-key="${escapeHtml(s.participantKey)}" title="Reset Sesi & Kunci"><i class="bi bi-arrow-counterclockwise"></i> Reset</button>
+      </td>
+    </tr>`).join("");
+
+  tb.querySelectorAll(".btn-force-submit").forEach((b) => {
+    b.addEventListener("click", async () => {
+      const ok = await Swal.fire({ title: "Paksa kumpulkan jawaban siswa ini?", icon: "warning", showCancelButton: true, confirmButtonText: "Ya, Paksa" });
+      if (ok.isConfirmed) {
+        await set(ref(db, `cbt_live_sessions/${b.dataset.key}/forceSubmit`), true);
+        Swal.fire("Perintah Terkirim", "Ujian siswa akan otomatis dikumpulkan.", "success");
+      }
+    });
+  });
+
+  tb.querySelectorAll(".btn-reset-live").forEach((b) => {
+    b.addEventListener("click", async () => {
+      const ok = await Swal.fire({ title: "Reset sesi & kunci peserta ini?", text: "Siswa dapat login ulang dari awal.", icon: "warning", showCancelButton: true });
+      if (ok.isConfirmed) {
+        await remove(ref(db, `cbt_live_sessions/${b.dataset.key}`));
+        await remove(ref(db, `cbt_done_locks/${b.dataset.key}`));
+        Swal.fire("Berhasil", "Sesi dan kunci peserta telah direset.", "success");
+      }
+    });
+  });
 }
 
 // --- REKAP NILAI & ANALISIS ---
@@ -769,6 +866,8 @@ async function arsipkanBankSoal() {
 function renderSettingUjian() {
   const cfg = state.master?.config || {};
   $("cfgGlobalAktif").checked = state.master?.isAktif !== false;
+  $("cfgTokenAktif").checked = Boolean(cfg.tokenAktif);
+  $("cfgTokenUjian").value = cfg.tokenUjian || "";
   $("cfgDurasi").value = cfg.durasi || 60;
   $("cfgToleransi").value = cfg.toleransiTab || 3;
   $("cfgDaftarJenjang").value = getDaftarJenjang().join(", ");
@@ -785,6 +884,8 @@ async function simpanSettingUjian(e) {
   await set(ref(db, "cbt_master/isAktif"), isAktif);
   await set(ref(db, "cbt_master/config"), {
     ...(state.master.config || {}),
+    tokenAktif: $("cfgTokenAktif").checked,
+    tokenUjian: ($("cfgTokenUjian").value || "").trim().toUpperCase(),
     durasi: Number($("cfgDurasi").value) || 60,
     toleransiTab: Number($("cfgToleransi").value) || 3,
     daftarJenjang: daftarJenjang.length ? daftarJenjang : ["Kelas 7"],
