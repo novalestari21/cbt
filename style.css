@@ -540,3 +540,88 @@ body.exam-mode-active {
   border: 1px solid #cbd5e1;
   margin-top: 6px;
 }
+/* === UPDATE: DARK MODE === */
+body.dark-mode {
+  --surface-bg: #0f172a;
+  --card-bg: #1e293b;
+  --text-main: #f1f5f9;
+  --text-muted: #94a3b8;
+  --border-color: #334155;
+  --primary-soft: rgba(99, 102, 241, 0.2);
+  background-color: #0f172a;
+  color: #f1f5f9;
+}
+
+body.dark-mode .card-cbt,
+body.dark-mode .stat-card,
+body.dark-mode .modal-content,
+body.dark-mode .login-split-card,
+body.dark-mode .option-card,
+body.dark-mode .rich-wrap {
+  background-color: #1e293b;
+  color: #f1f5f9;
+  border-color: #334155;
+}
+
+body.dark-mode .soal-unified-text,
+body.dark-mode .opsi-unified-text,
+body.dark-mode .rich-area {
+  color: #f1f5f9;
+}
+
+body.dark-mode .soal-unified-text blockquote {
+  background: #0f172a;
+  color: #cbd5e1;
+}
+
+body.dark-mode .box-nomor {
+  background: #0f172a;
+  color: #e2e8f0;
+  border-color: #475569;
+}
+
+body.dark-mode .bg-light,
+body.dark-mode .table-light {
+  background-color: #0f172a !important;
+  color: #e2e8f0 !important;
+}
+
+body.dark-mode .table {
+  color: #e2e8f0;
+  border-color: #334155;
+}
+
+body.dark-mode .form-control,
+body.dark-mode .form-select {
+  background-color: #0f172a;
+  color: #f1f5f9;
+  border-color: #475569;
+}
+
+body.dark-mode .text-muted {
+  color: #94a3b8 !important;
+}
+
+/* === UPDATE: AUDIO STIMULUS === */
+.audio-stimulus-box {
+  background: var(--primary-soft);
+  border: 1.5px solid #a5b4fc;
+  border-radius: 12px;
+  padding: 12px 16px;
+}
+
+/* === UPDATE: CETAK BUKTI SELESAI (PDF) === */
+@media print {
+  body * { visibility: hidden; }
+  #buktiSelesaiPrint, #buktiSelesaiPrint * { visibility: visible; }
+  #buktiSelesaiPrint {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 100%;
+    padding: 32px;
+    background: #fff !important;
+    color: #000 !important;
+    border: 2px dashed #334155;
+  }
+}
