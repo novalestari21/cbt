@@ -738,3 +738,51 @@ body.dark-mode .review-item-err {
     font-size: 12px;
   }
 }
+/* === UPDATE: DRAG & DROP SOAL, CHECKLIST & BADGE DUPLIKAT === */
+.soal-item-card {
+  transition: transform 0.15s ease, box-shadow 0.15s ease, opacity 0.15s ease;
+  cursor: default;
+}
+
+.soal-item-card.dragging {
+  opacity: 0.55;
+  border: 2px dashed var(--primary-color) !important;
+  box-shadow: 0 12px 24px rgba(67, 56, 202, 0.18);
+}
+
+.soal-item-card.drag-over {
+  border-top: 3px solid var(--primary-color) !important;
+}
+
+.drag-handle {
+  cursor: grab;
+  color: #94a3b8;
+  font-size: 1.15rem;
+  padding: 0 4px;
+  user-select: none;
+}
+
+.drag-handle:active {
+  cursor: grabbing;
+  color: var(--primary-color);
+}
+
+.soal-dup-warning {
+  border-left: 4px solid #f59e0b !important;
+}
+
+.bulk-action-bar {
+  position: sticky;
+  top: 74px;
+  z-index: 1000;
+  background: var(--card-bg);
+  border: 1.5px solid var(--primary-color);
+  border-radius: 12px;
+  padding: 10px 14px;
+  box-shadow: 0 10px 25px -10px rgba(67, 56, 202, 0.25);
+}
+
+body.dark-mode .bulk-action-bar {
+  background: #1e293b;
+  border-color: #818cf8;
+}
