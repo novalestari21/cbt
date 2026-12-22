@@ -16,7 +16,10 @@ let state = {
   activeJenjang: "Kelas 7",
   parsedWordSoal: [],
   initialized: false,
-  mammothLoaded: false
+  mammothLoaded: false,
+  searchQuery: { rekap: "", analisis: "", banksoal: "", arsipNilai: "", arsipSoal: "" },
+  page: { rekap: 1, analisis: 1, arsipNilai: 1, arsipSoal: 1 },
+  pageSize: { rekap: 10, analisis: 10, arsipNilai: 10, arsipSoal: 10 }
 };
 
 const $ = (id) => document.getElementById(id);
@@ -34,7 +37,6 @@ function getDaftarJenjang() {
   return Array.isArray(d) && d.length > 0 ? d : ["Kelas 7", "Kelas 8", "Kelas 9"];
 }
 
-// --- KOMPRESI GAMBAR OTOMATIS KE WEBP ---
 function compressImageToWebP(file, maxWidth = 900, quality = 0.78) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -49,8 +51,7 @@ function compressImageToWebP(file, maxWidth = 900, quality = 0.78) {
         }
         canvas.width = width;
         canvas.height = height;
-        const ctx = canvas.getContext("2d");
-        ctx.drawImage(img, 0, 0, width, height);
+        canvas.getContext("2d").drawImage(img, 0, 0, width, height);
         resolve(canvas.toDataURL("image/webp", quality));
       };
       img.onerror = reject;
@@ -61,19 +62,79 @@ function compressImageToWebP(file, maxWidth = 900, quality = 0.78) {
   });
 }
 
-// --- LAZY LOAD MAMMOTH.JS UNTUK IMPORT WORD ---
 async function ensureMammothLoaded() {
   if (state.mammothLoaded && window.mammoth) return;
   return new Promise((resolve, reject) => {
     const script = document.createElement("script");
     script.src = "https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js";
-    script.onload = () => {
-      state.mammothLoaded = true;
-      resolve();
-    };
+    script.onload = () => { state.mammothLoaded = true; resolve(); };
     script.onerror = () => reject(new Error("Gagal memuat library pembaca Word."));
     document.head.appendChild(script);
   });
+}
+
+// --- HELPER: TOOLBAR RICH TEXT (Pertanyaan & Opsi) ---
+function richToolbarHTML(targetId) {
+  return `
+    <div class="rich-tb" data-target="${targetId}">
+      <button type="button" data-cmd="bold" title="Bold"><b>B</b></button>
+      <button type="button" data-cmd="italic" title="Italic"><i>I</i></button>
+      <button type="button" data-cmd="underline" title="Underline"><u>U</u></button>
+      <button type="button" data-cmd="strikeThrough" title="Coret"><s>S</s></button>
+      <button type="button" data-cmd="superscript" title="Kuadrat / Pangkat">X<sup>2</sup></button>
+      <button type="button" data-cmd="subscript" title="Subscript">X<sub>2</sub></button>
+      <button type="button" data-cmd="justifyLeft" title="Rata Kiri"><i class="bi bi-text-left"></i></button>
+      <button type="button" data-cmd="justifyCenter" title="Rata Tengah"><i class="bi bi-text-center"></i></button>
+      <button type="button" data-cmd="justifyRight" title="Rata Kanan"><i class="bi bi-text-right"></i></button>
+      <button type="button" data-cmd="justifyFull" title="Justify"><i class="bi bi-justify"></i></button>
+      <button type="button" data-cmd="insertUnorderedList" title="Daftar Poin"><i class="bi bi-list-ul"></i></button>
+      <button type="button" data-cmd="insertOrderedList" title="Daftar Angka"><i class="bi bi-list-ol"></i></button>
+      <button type="button" data-cmd="removeFormat" title="Hapus Format"><i class="bi bi-eraser"></i></button>
+    </div>`;
+}
+
+function bindRichToolbars(container) {
+  container.querySelectorAll(".rich-tb button").forEach((btn) => {
+    btn.onmousedown = (e) => e.preventDefault();
+    btn.onclick = () => {
+      const target = $(btn.closest(".rich-tb").dataset.target);
+      if (!target) return;
+      target.focus();
+      document.execCommand(btn.dataset.cmd, false, null);
+    };
+  });
+}
+
+// --- HELPER: BAR PAGINATION + EXPANDABLE SEARCH ---
+function tableControlBarHTML(key, withPageSize = true) {
+  const sizeSel = withPageSize
+    ? `<div class="d-flex align-items-center gap-2">
+         <small class="fw-bold text-muted">Tampil:</small>
+         <select class="form-select form-select-sm fw-bold tbl-pagesize" data-key="${key}" style="width:auto;">
+           <option value="10" selected>10</option>
+           <option value="25">25</option>
+           <option value="50">50</option>
+           <option value="100">100</option>
+         </select>
+       </div>`
+    : `<div></div>`;
+
+  return `
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3 bg-light p-2 rounded-3 border">
+      ${sizeSel}
+      <div class="d-flex align-items-center gap-2 ms-auto">
+        <div class="expand-search-wrap" data-key="${key}">
+          <button type="button" class="expand-search-btn" title="Cari data"><i class="bi bi-search"></i></button>
+          <input type="text" class="expand-search-input" data-key="${key}" placeholder="Cari...">
+        </div>
+        ${withPageSize ? `
+          <small id="pageInfo_${key}" class="fw-bold text-muted px-1">1/1</small>
+          <div class="btn-group btn-group-sm">
+            <button type="button" class="btn btn-outline-secondary btn-prev-page" data-key="${key}"><i class="bi bi-chevron-left"></i></button>
+            <button type="button" class="btn btn-outline-secondary btn-next-page" data-key="${key}"><i class="bi bi-chevron-right"></i></button>
+          </div>` : ""}
+      </div>
+    </div>`;
 }
 
 // --- INISIALISASI PANEL GURU ---
@@ -88,7 +149,6 @@ export function initGuruPanel(masterStateFromSiswa) {
     listenGuruDataRealtime();
     state.initialized = true;
   }
-
   renderAllGuruViews();
 }
 
@@ -99,13 +159,11 @@ function listenGuruDataRealtime() {
     renderTabelRekap();
     renderAnalisisSoal();
   });
-
   onValue(ref(db, "cbt_arsip_nilai"), (snap) => {
     const val = snap.val() || {};
     state.arsipNilai = Object.entries(val).map(([id, item]) => ({ id, ...item }));
     renderArsipNilai();
   });
-
   onValue(ref(db, "cbt_arsip_soal"), (snap) => {
     const val = snap.val() || {};
     state.arsipSoal = Object.entries(val).map(([id, item]) => ({ id, ...item }));
@@ -122,19 +180,14 @@ function renderAllGuruViews() {
   renderArsipSoal();
 }
 
-// --- INJECT TEMPLATE HTML PANEL GURU ---
 function injectGuruHTML() {
   $("guruContainer").innerHTML = `
-    <!-- SIDEBAR -->
     <aside id="guruSidebar" class="guru-sidebar">
       <div class="sidebar-header">
         <div class="d-flex align-items-center gap-2 sidebar-header-title">
-          <i class="bi bi-speedometer2 fs-5 text-warning"></i>
-          <span class="fw-bold text-white">Panel Guru</span>
+          <i class="bi bi-speedometer2 fs-5 text-warning"></i><span class="fw-bold text-white">Panel Guru</span>
         </div>
-        <button id="btnCollapseSidebar" class="btn btn-sm text-white-50 p-0 border-0">
-          <i class="bi bi-chevron-left fs-5"></i>
-        </button>
+        <button id="btnCollapseSidebar" class="btn btn-sm text-white-50 p-0 border-0"><i class="bi bi-chevron-left fs-5"></i></button>
       </div>
       <div class="py-2">
         <button class="sidebar-menu-btn active" data-tab="rekap"><i class="bi bi-bar-chart fs-5"></i><span class="menu-text">Rekap Nilai</span></button>
@@ -145,7 +198,6 @@ function injectGuruHTML() {
       </div>
     </aside>
 
-    <!-- KONTEN UTAMA -->
     <div class="guru-content">
       <!-- TAB REKAP -->
       <div id="tabGuruRekap">
@@ -157,16 +209,14 @@ function injectGuruHTML() {
         <div class="card card-cbt p-3 p-md-4">
           <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
             <h6 class="fw-bold mb-0">Daftar Nilai Peserta Aktif</h6>
-            <div class="d-flex gap-2 flex-wrap">
+            <div class="d-flex gap-2 flex-wrap align-items-center">
+              <select id="filterJenjangRekap" class="form-select form-select-sm fw-bold" style="width:auto;"></select>
               <button id="btnArsipNilai" class="btn btn-warning btn-sm fw-bold text-dark"><i class="bi bi-archive me-1"></i>Arsipkan</button>
               <button id="btnExportCSV" class="btn btn-success btn-sm fw-bold"><i class="bi bi-download me-1"></i>CSV</button>
               <button id="btnResetNilai" class="btn btn-danger btn-sm fw-bold"><i class="bi bi-trash me-1"></i>Reset</button>
             </div>
           </div>
-          <div class="mb-3 d-flex align-items-center gap-2">
-            <small class="fw-bold text-muted">Filter Jenjang:</small>
-            <select id="filterJenjangRekap" class="form-select form-select-sm fw-bold" style="width:auto;"></select>
-          </div>
+          ${tableControlBarHTML("rekap")}
           <div class="table-responsive">
             <table class="table table-hover align-middle small" id="tabelNilaiGuru">
               <thead class="table-light">
@@ -182,6 +232,7 @@ function injectGuruHTML() {
       <div id="tabGuruAnalisis" class="d-none">
         <div class="card card-cbt p-3 p-md-4">
           <h6 class="fw-bold mb-3"><i class="bi bi-bar-chart-line-fill text-primary me-2"></i>Tingkat Keberhasilan Per Nomor Soal</h6>
+          ${tableControlBarHTML("analisis")}
           <div class="table-responsive">
             <table class="table table-bordered table-hover align-middle small text-center">
               <thead class="table-light"><tr><th>NO SOAL</th><th>BENAR</th><th>SALAH</th><th>PERSENTASE</th><th>KATEGORI</th></tr></thead>
@@ -205,7 +256,13 @@ function injectGuruHTML() {
               <button id="btnArsipBankSoal" class="btn btn-warning btn-sm fw-bold text-dark"><i class="bi bi-archive me-1"></i>Arsipkan Soal</button>
             </div>
           </div>
-          <div id="tabJenjangContainer" class="d-flex flex-wrap gap-2"></div>
+          <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+            <div id="tabJenjangContainer" class="d-flex flex-wrap gap-2"></div>
+            <div class="expand-search-wrap" data-key="banksoal">
+              <button type="button" class="expand-search-btn" title="Cari soal"><i class="bi bi-search"></i></button>
+              <input type="text" class="expand-search-input" data-key="banksoal" placeholder="Cari teks soal...">
+            </div>
+          </div>
         </div>
         <div id="listSoalGuru"></div>
       </div>
@@ -220,19 +277,10 @@ function injectGuruHTML() {
               <input class="form-check-input" type="checkbox" id="cfgGlobalAktif">
             </div>
             <div class="row g-3 mb-3">
-              <div class="col-sm-6">
-                <label class="form-label small fw-bold">Durasi Default (Menit)</label>
-                <input type="number" id="cfgDurasi" class="form-control" min="1" required>
-              </div>
-              <div class="col-sm-6">
-                <label class="form-label small fw-bold">Toleransi Pelanggaran Tab</label>
-                <input type="number" id="cfgToleransi" class="form-control" min="1" max="10" required>
-              </div>
+              <div class="col-sm-6"><label class="form-label small fw-bold">Durasi Default (Menit)</label><input type="number" id="cfgDurasi" class="form-control" min="1" required></div>
+              <div class="col-sm-6"><label class="form-label small fw-bold">Toleransi Pelanggaran Tab</label><input type="number" id="cfgToleransi" class="form-control" min="1" max="10" required></div>
             </div>
-            <div class="mb-3">
-              <label class="form-label small fw-bold">Daftar Jenjang (Pisahkan dengan koma)</label>
-              <input type="text" id="cfgDaftarJenjang" class="form-control" placeholder="Kelas 7, Kelas 8, Kelas 9">
-            </div>
+            <div class="mb-3"><label class="form-label small fw-bold">Daftar Jenjang (Pisahkan dengan koma)</label><input type="text" id="cfgDaftarJenjang" class="form-control"></div>
             <div class="d-flex flex-column gap-2 mb-4">
               <label class="form-check"><input class="form-check-input" type="checkbox" id="cfgTampilHasil"><span class="form-check-label small fw-semibold">Tampilkan nilai langsung ke siswa</span></label>
               <label class="form-check"><input class="form-check-input" type="checkbox" id="cfgAcakSoal"><span class="form-check-label small fw-semibold">Acak urutan soal</span></label>
@@ -248,12 +296,14 @@ function injectGuruHTML() {
       <div id="tabGuruArsip" class="d-none">
         <div class="card card-cbt p-3 p-md-4 mb-4">
           <h6 class="fw-bold mb-3"><i class="bi bi-archive-fill text-warning me-2"></i>Arsip Nilai Ujian</h6>
+          ${tableControlBarHTML("arsipNilai")}
           <div class="table-responsive">
             <table class="table table-bordered table-sm small"><thead class="table-light"><tr><th>NO</th><th>LABEL</th><th>TANGGAL</th><th>PESERTA</th><th>AKSI</th></tr></thead><tbody id="bodyArsipNilai"></tbody></table>
           </div>
         </div>
         <div class="card card-cbt p-3 p-md-4">
           <h6 class="fw-bold mb-3"><i class="bi bi-folder-symlink-fill text-primary me-2"></i>Arsip Paket Bank Soal</h6>
+          ${tableControlBarHTML("arsipSoal")}
           <div class="table-responsive">
             <table class="table table-bordered table-sm small"><thead class="table-light"><tr><th>NO</th><th>NAMA PAKET</th><th>JUMLAH SOAL</th><th>TANGGAL</th><th>AKSI</th></tr></thead><tbody id="bodyArsipSoal"></tbody></table>
           </div>
@@ -261,7 +311,7 @@ function injectGuruHTML() {
       </div>
     </div>
 
-    <!-- MODAL TAMBAH / EDIT SOAL -->
+    <!-- MODAL TAMBAH / EDIT SOAL (RICH TEXT + GAMBAR OPSI) -->
     <div class="modal fade" id="modalSoalForm" tabindex="-1">
       <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
         <div class="modal-content border-0 shadow rounded-4">
@@ -277,16 +327,19 @@ function injectGuruHTML() {
                 <select id="soalJenjangSelect" class="form-select form-select-sm fw-bold"></select>
               </div>
               <div class="mb-3">
-                <label class="form-label small fw-bold">Pertanyaan (Mendukung tag HTML dasar seperti &lt;b&gt;, &lt;i&gt;, &lt;br&gt;)</label>
-                <textarea id="soalTeksInput" class="form-control" rows="4" required placeholder="Tuliskan pertanyaan soal..."></textarea>
+                <label class="form-label small fw-bold">Pertanyaan</label>
+                <div class="rich-wrap">
+                  ${richToolbarHTML("soalTeksInput")}
+                  <div id="soalTeksInput" class="rich-area" contenteditable="true" data-placeholder="Tuliskan pertanyaan soal..."></div>
+                </div>
               </div>
               <div class="mb-3">
-                <label class="form-label small fw-bold">Gambar Stimulus (Otomatis kompres WebP)</label>
+                <label class="form-label small fw-bold">Gambar Stimulus Soal (Otomatis kompres WebP)</label>
                 <input type="file" id="soalImgInput" class="form-control form-control-sm" accept="image/*">
                 <input type="hidden" id="soalImgExisting">
               </div>
               <div class="mb-2 d-flex justify-content-between align-items-center">
-                <label class="form-label small fw-bold mb-0">Pilihan Jawaban &amp; Centang Kunci Benar</label>
+                <label class="form-label small fw-bold mb-0">Pilihan Jawaban, Gambar Opsi &amp; Centang Kunci</label>
                 <button type="button" id="btnTambahOpsiBaris" class="btn btn-outline-primary btn-sm py-0">+ Opsi</button>
               </div>
               <div id="opsiEditorContainer"></div>
@@ -324,19 +377,15 @@ function injectGuruHTML() {
       </div>
     </div>
   `;
+  bindRichToolbars($("modalSoalForm"));
 }
 
-// --- BINDING EVENT ---
 function bindGuruEvents() {
   const toggleSidebar = () => {
     const sb = $("guruSidebar");
     const ov = $("sidebarOverlay");
-    if (window.innerWidth < 992) {
-      sb.classList.toggle("mobile-open");
-      ov.classList.toggle("mobile-open");
-    } else {
-      sb.classList.toggle("collapsed");
-    }
+    if (window.innerWidth < 992) { sb.classList.toggle("mobile-open"); ov.classList.toggle("mobile-open"); }
+    else sb.classList.toggle("collapsed");
   };
   $("btnToggleSidebar").addEventListener("click", toggleSidebar);
   $("btnCollapseSidebar").addEventListener("click", toggleSidebar);
@@ -346,33 +395,92 @@ function bindGuruEvents() {
     btn.addEventListener("click", () => {
       document.querySelectorAll(".sidebar-menu-btn").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
-      const tab = btn.dataset.tab;
       ["tabGuruRekap", "tabGuruAnalisis", "tabGuruBankSoal", "tabGuruSetting", "tabGuruArsip"].forEach((id) =>
         $(id).classList.add("d-none")
       );
-      if (tab === "rekap") $("tabGuruRekap").classList.remove("d-none");
-      if (tab === "analisis") $("tabGuruAnalisis").classList.remove("d-none");
-      if (tab === "banksoal") $("tabGuruBankSoal").classList.remove("d-none");
-      if (tab === "setting") $("tabGuruSetting").classList.remove("d-none");
-      if (tab === "arsip") $("tabGuruArsip").classList.remove("d-none");
+      const map = { rekap: "tabGuruRekap", analisis: "tabGuruAnalisis", banksoal: "tabGuruBankSoal", setting: "tabGuruSetting", arsip: "tabGuruArsip" };
+      $(map[btn.dataset.tab]).classList.remove("d-none");
       if (window.innerWidth < 992) toggleSidebar();
     });
   });
 
-  $("filterJenjangRekap").addEventListener("change", renderTabelRekap);
+  // Expandable Search: klik ikon melebar, klik bebas menciut
+  document.querySelectorAll(".expand-search-btn").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const wrap = btn.closest(".expand-search-wrap");
+      wrap.classList.toggle("expanded");
+      if (wrap.classList.contains("expanded")) wrap.querySelector("input").focus();
+    });
+  });
+  document.querySelectorAll(".expand-search-input").forEach((inp) => {
+    inp.addEventListener("click", (e) => e.stopPropagation());
+    inp.addEventListener("input", () => {
+      const k = inp.dataset.key;
+      state.searchQuery[k] = inp.value.trim().toLowerCase();
+      if (state.page[k] !== undefined) state.page[k] = 1;
+      renderByKey(k);
+    });
+  });
+  document.addEventListener("click", () => {
+    document.querySelectorAll(".expand-search-wrap.expanded").forEach((wrap) => {
+      const inp = wrap.querySelector("input");
+      if (!inp.value.trim()) wrap.classList.remove("expanded");
+    });
+  });
+
+  // Pagination Events
+  document.querySelectorAll(".tbl-pagesize").forEach((sel) => {
+    sel.addEventListener("change", () => {
+      const k = sel.dataset.key;
+      state.pageSize[k] = Number(sel.value) || 10;
+      state.page[k] = 1;
+      renderByKey(k);
+    });
+  });
+  document.querySelectorAll(".btn-prev-page").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const k = btn.dataset.key;
+      if (state.page[k] > 1) { state.page[k]--; renderByKey(k); }
+    });
+  });
+  document.querySelectorAll(".btn-next-page").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.page[btn.dataset.key]++;
+      renderByKey(btn.dataset.key);
+    });
+  });
+
+  $("filterJenjangRekap").addEventListener("change", () => { state.page.rekap = 1; renderTabelRekap(); });
   $("btnExportCSV").addEventListener("click", exportRekapCSV);
   $("btnResetNilai").addEventListener("click", resetNilaiAktif);
   $("btnArsipNilai").addEventListener("click", arsipkanNilaiAktif);
   $("btnArsipBankSoal").addEventListener("click", arsipkanBankSoal);
-
   $("formSettingUjian").addEventListener("submit", simpanSettingUjian);
   $("btnBukaTambahSoal").addEventListener("click", () => bukaModalSoal(null));
-  $("btnTambahOpsiBaris").addEventListener("click", tambahBarisOpsi);
+  $("btnTambahOpsiBaris").addEventListener("click", () => tambahBarisOpsi("", false, ""));
   $("formSoalEditor").addEventListener("submit", simpanSoalKeFirebase);
-
   $("btnBukaImportWord").addEventListener("click", bukaModalImportWord);
   $("fileWordInput").addEventListener("change", handleFileWordChange);
   $("btnProsesUploadWord").addEventListener("click", uploadWordKeFirebase);
+}
+
+function renderByKey(k) {
+  if (k === "rekap") renderTabelRekap();
+  if (k === "analisis") renderAnalisisSoal();
+  if (k === "banksoal") renderBankSoal();
+  if (k === "arsipNilai") renderArsipNilai();
+  if (k === "arsipSoal") renderArsipSoal();
+}
+
+function paginateSlice(list, key) {
+  const size = state.pageSize[key] || 10;
+  const totalPages = Math.max(1, Math.ceil(list.length / size));
+  if (state.page[key] > totalPages) state.page[key] = totalPages;
+  const info = $(`pageInfo_${key}`);
+  if (info) info.textContent = `${state.page[key]}/${totalPages}`;
+  const start = (state.page[key] - 1) * size;
+  return { start, items: list.slice(start, start + size) };
 }
 
 // --- REKAP NILAI & ANALISIS ---
@@ -381,31 +489,30 @@ function renderTabelRekap() {
   if (!filterSel) return;
   const curFilter = filterSel.value || "ALL";
   const daftar = getDaftarJenjang();
-  filterSel.innerHTML =
-    `<option value="ALL">Semua Jenjang</option>` +
-    daftar.map((j) => `<option value="${escapeHtml(j)}">${escapeHtml(j)}</option>`).join("");
+  filterSel.innerHTML = `<option value="ALL">Semua Jenjang</option>` + daftar.map((j) => `<option value="${escapeHtml(j)}">${escapeHtml(j)}</option>`).join("");
   if ([...filterSel.options].some((o) => o.value === curFilter)) filterSel.value = curFilter;
 
-  const list =
-    filterSel.value === "ALL" ? state.nilai : state.nilai.filter((n) => n.jenjang === filterSel.value);
+  const q = state.searchQuery.rekap;
+  const filtered = state.nilai.filter((n) => {
+    const matchJ = filterSel.value === "ALL" || n.jenjang === filterSel.value;
+    const matchQ = !q || `${n.nama} ${n.kelas} ${n.jenjang}`.toLowerCase().includes(q);
+    return matchJ && matchQ;
+  });
 
-  $("statTotal").textContent = list.length;
-  $("statAvg").textContent = list.length
-    ? Math.round(list.reduce((a, b) => a + Number(b.nilai || 0), 0) / list.length)
-    : 0;
-  $("statMax").textContent = list.length ? Math.max(...list.map((b) => Number(b.nilai || 0))) : 0;
+  $("statTotal").textContent = filtered.length;
+  $("statAvg").textContent = filtered.length ? Math.round(filtered.reduce((a, b) => a + Number(b.nilai || 0), 0) / filtered.length) : 0;
+  $("statMax").textContent = filtered.length ? Math.max(...filtered.map((b) => Number(b.nilai || 0))) : 0;
 
+  const { start, items } = paginateSlice(filtered, "rekap");
   const tbody = $("bodyNilaiGuru");
-  if (list.length === 0) {
+  if (!items.length) {
     tbody.innerHTML = `<tr><td colspan="9" class="text-center text-muted py-3">Belum ada data nilai.</td></tr>`;
     return;
   }
 
-  tbody.innerHTML = list
-    .map(
-      (s, i) => `
+  tbody.innerHTML = items.map((s, i) => `
     <tr>
-      <td>${i + 1}</td>
+      <td>${start + i + 1}</td>
       <td class="fw-bold">${escapeHtml(s.nama)}</td>
       <td>${escapeHtml(s.jenjang)} • ${escapeHtml(s.kelas)}</td>
       <td>${escapeHtml(s.waktu)}</td>
@@ -414,9 +521,7 @@ function renderTabelRekap() {
       <td><span class="badge bg-warning text-dark">${s.pelanggaran || 0}</span></td>
       <td class="fw-bold text-primary fs-6">${s.nilai}</td>
       <td><button class="btn btn-outline-danger btn-sm py-0 px-2 btn-del-nilai" data-id="${escapeHtml(s.submissionId)}"><i class="bi bi-trash"></i></button></td>
-    </tr>`
-    )
-    .join("");
+    </tr>`).join("");
 
   tbody.querySelectorAll(".btn-del-nilai").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -437,33 +542,24 @@ function renderAnalisisSoal() {
   }
 
   const benarArr = Array(maxSoal).fill(0);
-  list.forEach((s) =>
-    (s.rincian || []).forEach((r, idx) => {
-      if (r.isBenar) benarArr[idx]++;
-    })
-  );
+  list.forEach((s) => (s.rincian || []).forEach((r, idx) => { if (r.isBenar) benarArr[idx]++; }));
 
-  tbody.innerHTML = benarArr
-    .map((b, idx) => {
-      const s = list.length - b;
-      const pct = Math.round((b / list.length) * 100);
-      const kat =
-        pct >= 70
-          ? `<span class="badge bg-success">Mudah</span>`
-          : pct >= 30
-          ? `<span class="badge bg-warning text-dark">Sedang</span>`
-          : `<span class="badge bg-danger">Sukar</span>`;
-      return `<tr><td class="fw-bold">Soal ${idx + 1}</td><td class="text-success fw-bold">${b}</td><td class="text-danger fw-bold">${s}</td><td class="fw-bold">${pct}%</td><td>${kat}</td></tr>`;
-    })
-    .join("");
+  const q = state.searchQuery.analisis;
+  const rows = benarArr.map((b, idx) => {
+    const s = list.length - b;
+    const pct = Math.round((b / list.length) * 100);
+    const katLabel = pct >= 70 ? "Mudah" : pct >= 30 ? "Sedang" : "Sukar";
+    const kat = pct >= 70 ? `<span class="badge bg-success">Mudah</span>` : pct >= 30 ? `<span class="badge bg-warning text-dark">Sedang</span>` : `<span class="badge bg-danger">Sukar</span>`;
+    return { label: `Soal ${idx + 1}`, b, s, pct, kat, katLabel };
+  }).filter((r) => !q || `${r.label} ${r.katLabel}`.toLowerCase().includes(q));
+
+  const { items } = paginateSlice(rows, "analisis");
+  tbody.innerHTML = items.map((r) => `<tr><td class="fw-bold">${r.label}</td><td class="text-success fw-bold">${r.b}</td><td class="text-danger fw-bold">${r.s}</td><td class="fw-bold">${r.pct}%</td><td>${r.kat}</td></tr>`).join("");
 }
 
 function exportRekapCSV() {
-  const table = $("tabelNilaiGuru");
-  const rows = [...table.querySelectorAll("tr")];
-  const csv = rows
-    .map((r) => [...r.querySelectorAll("th,td")].map((c) => `"${c.innerText.replace(/"/g, '""')}"`).join(","))
-    .join("\n");
+  const rows = [...$("tabelNilaiGuru").querySelectorAll("tr")];
+  const csv = rows.map((r) => [...r.querySelectorAll("th,td")].map((c) => `"${c.innerText.replace(/"/g, '""')}"`).join(",")).join("\n");
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
   a.download = "Rekap_Nilai_CBT.csv";
@@ -471,87 +567,55 @@ function exportRekapCSV() {
 }
 
 async function resetNilaiAktif() {
-  const ok = await Swal.fire({
-    title: "Reset Semua Nilai & Kunci Peserta?",
-    text: "Pastikan sudah diarsipkan terlebih dahulu.",
-    icon: "warning",
-    showCancelButton: true,
-    confirmButtonColor: "#dc2626",
-    confirmButtonText: "Ya, Reset"
-  });
+  const ok = await Swal.fire({ title: "Reset Semua Nilai & Kunci Peserta?", icon: "warning", showCancelButton: true, confirmButtonColor: "#dc2626", confirmButtonText: "Ya, Reset" });
   if (!ok.isConfirmed) return;
   await remove(ref(db, "cbt_submissions"));
   await remove(ref(db, "cbt_done_locks"));
-  Swal.fire("Berhasil", "Nilai aktif dan kunci 1x mengerjakan telah direset.", "success");
+  Swal.fire("Berhasil", "Nilai aktif telah direset.", "success");
 }
 
 async function arsipkanNilaiAktif() {
   if (!state.nilai.length) return Swal.fire("Kosong", "Belum ada nilai untuk diarsipkan.", "info");
-  const { value: label } = await Swal.fire({
-    title: "Arsipkan Nilai Ujian",
-    input: "text",
-    inputPlaceholder: "Misal: PTS Bahasa Indonesia 2026",
-    showCancelButton: true
-  });
+  const { value: label } = await Swal.fire({ title: "Arsipkan Nilai Ujian", input: "text", showCancelButton: true });
   if (!label) return;
-  const arsipId = `ARS_${Date.now()}`;
-  await set(ref(db, `cbt_arsip_nilai/${arsipId}`), {
-    label,
-    tgl: new Date().toLocaleString("id-ID"),
-    items: state.nilai
-  });
-  Swal.fire("Tersimpan", "Nilai berhasil disalin ke Arsip.", "success");
+  await set(ref(db, `cbt_arsip_nilai/ARS_${Date.now()}`), { label, tgl: new Date().toLocaleString("id-ID"), items: state.nilai });
+  Swal.fire("Tersimpan", "Nilai berhasil diarsipkan.", "success");
 }
 
-// --- BANK SOAL CRUD ---
+// --- BANK SOAL CRUD (RICH TEXT + GAMBAR OPSI) ---
 function renderBankSoal() {
   const daftar = getDaftarJenjang();
   const tabBox = $("tabJenjangContainer");
   if (!tabBox) return;
 
-  const tabs = [...daftar, "Semua"];
-  tabBox.innerHTML = tabs
-    .map((j) => {
-      const cnt =
-        j === "Semua"
-          ? state.master.allSoal.length
-          : state.master.allSoal.filter((s) => s.jenjang === j || !s.jenjang || s.jenjang === "Semua").length;
-      const active = state.activeJenjang === j ? "btn-primary" : "btn-outline-primary";
-      return `<button class="btn btn-sm fw-bold ${active} btn-tab-jenjang" data-j="${escapeHtml(j)}">${escapeHtml(j)} <span class="badge bg-light text-dark ms-1">${cnt}</span></button>`;
-    })
-    .join("");
+  tabBox.innerHTML = [...daftar, "Semua"].map((j) => {
+    const cnt = j === "Semua" ? state.master.allSoal.length : state.master.allSoal.filter((s) => s.jenjang === j || !s.jenjang || s.jenjang === "Semua").length;
+    const active = state.activeJenjang === j ? "btn-primary" : "btn-outline-primary";
+    return `<button class="btn btn-sm fw-bold ${active} btn-tab-jenjang" data-j="${escapeHtml(j)}">${escapeHtml(j)} <span class="badge bg-light text-dark ms-1">${cnt}</span></button>`;
+  }).join("");
+  tabBox.querySelectorAll(".btn-tab-jenjang").forEach((b) => b.addEventListener("click", () => { state.activeJenjang = b.dataset.j; renderBankSoal(); }));
 
-  tabBox.querySelectorAll(".btn-tab-jenjang").forEach((b) => {
-    b.addEventListener("click", () => {
-      state.activeJenjang = b.dataset.j;
-      renderBankSoal();
-    });
+  const q = state.searchQuery.banksoal;
+  const pool = state.master.allSoal.filter((s) => {
+    const matchJ = state.activeJenjang === "Semua" || s.jenjang === state.activeJenjang || !s.jenjang || s.jenjang === "Semua";
+    const matchQ = !q || `${s.pertanyaan || ""} ${(s.pilihan || []).join(" ")}`.toLowerCase().includes(q);
+    return matchJ && matchQ;
   });
-
-  const pool =
-    state.activeJenjang === "Semua"
-      ? state.master.allSoal
-      : state.master.allSoal.filter(
-          (s) => s.jenjang === state.activeJenjang || !s.jenjang || s.jenjang === "Semua"
-        );
 
   const listBox = $("listSoalGuru");
   if (!pool.length) {
-    listBox.innerHTML = `<div class="card card-cbt p-5 text-center text-muted">Belum ada soal untuk ${escapeHtml(state.activeJenjang)}.</div>`;
+    listBox.innerHTML = `<div class="card card-cbt p-5 text-center text-muted">Belum ada soal yang cocok.</div>`;
     return;
   }
 
   const hurufs = ["A", "B", "C", "D", "E", "F"];
-  listBox.innerHTML = pool
-    .map((s, idx) => {
-      const kunci = Array.isArray(s.jawabanBenar) ? s.jawabanBenar : Array.isArray(s.kunci) ? s.kunci : [0];
-      return `
+  listBox.innerHTML = pool.map((s, idx) => {
+    const kunci = Array.isArray(s.jawabanBenar) ? s.jawabanBenar : Array.isArray(s.kunci) ? s.kunci : [0];
+    const pilImgs = s.pilihanImages || [];
+    return `
       <div class="card card-cbt p-3 mb-3">
         <div class="d-flex justify-content-between align-items-center border-bottom pb-2 mb-2">
-          <div>
-            <span class="fw-bold text-primary">Soal No. ${idx + 1}</span>
-            <span class="badge bg-info-subtle text-info-emphasis ms-2">${escapeHtml(s.jenjang || "Semua")}</span>
-          </div>
+          <div><span class="fw-bold text-primary">Soal No. ${idx + 1}</span><span class="badge bg-info-subtle text-info-emphasis ms-2">${escapeHtml(s.jenjang || "Semua")}</span></div>
           <div class="d-flex gap-1">
             <button class="btn btn-outline-primary btn-sm btn-edit-soal" data-id="${escapeHtml(s.itemId)}"><i class="bi bi-pencil"></i> Edit</button>
             <button class="btn btn-outline-danger btn-sm btn-del-soal" data-id="${escapeHtml(s.itemId)}"><i class="bi bi-trash"></i></button>
@@ -560,26 +624,22 @@ function renderBankSoal() {
         ${s.imageUrl ? `<img src="${escapeHtml(s.imageUrl)}" class="img-fluid rounded border mb-2" style="max-height:140px;">` : ""}
         <div class="mb-2 small">${s.pertanyaan || ""}</div>
         <div class="small text-muted">
-          ${(s.pilihan || []).map((p, i) => `<div class="${kunci.includes(i) ? "text-success fw-bold" : ""}">${hurufs[i]}. ${escapeHtml(p)} ${kunci.includes(i) ? "✓" : ""}</div>`).join("")}
+          ${(s.pilihan || []).map((p, i) => `
+            <div class="${kunci.includes(i) ? "text-success fw-bold" : ""} mb-1">
+              <span>${hurufs[i]}.</span> ${p} ${kunci.includes(i) ? "✓" : ""}
+              ${pilImgs[i] ? `<div><img src="${escapeHtml(pilImgs[i])}" class="opsi-img-preview"></div>` : ""}
+            </div>`).join("")}
         </div>
       </div>`;
-    })
-    .join("");
+  }).join("");
 
-  listBox.querySelectorAll(".btn-edit-soal").forEach((b) =>
-    b.addEventListener("click", () => bukaModalSoal(b.dataset.id))
-  );
-  listBox.querySelectorAll(".btn-del-soal").forEach((b) =>
-    b.addEventListener("click", () => hapusSoal(b.dataset.id))
-  );
+  listBox.querySelectorAll(".btn-edit-soal").forEach((b) => b.addEventListener("click", () => bukaModalSoal(b.dataset.id)));
+  listBox.querySelectorAll(".btn-del-soal").forEach((b) => b.addEventListener("click", () => hapusSoal(b.dataset.id)));
 }
 
 function bukaModalSoal(itemId) {
   const daftar = getDaftarJenjang();
-  $("soalJenjangSelect").innerHTML =
-    `<option value="Semua">Semua Jenjang</option>` +
-    daftar.map((j) => `<option value="${escapeHtml(j)}">${escapeHtml(j)}</option>`).join("");
-
+  $("soalJenjangSelect").innerHTML = `<option value="Semua">Semua Jenjang</option>` + daftar.map((j) => `<option value="${escapeHtml(j)}">${escapeHtml(j)}</option>`).join("");
   $("soalImgInput").value = "";
   const container = $("opsiEditorContainer");
   container.innerHTML = "";
@@ -590,35 +650,51 @@ function bukaModalSoal(itemId) {
     $("modalSoalTitle").textContent = "Edit Soal";
     $("editSoalId").value = s.itemId;
     $("soalJenjangSelect").value = s.jenjang || "Semua";
-    $("soalTeksInput").value = s.pertanyaan || "";
+    $("soalTeksInput").innerHTML = s.pertanyaan || "";
     $("soalImgExisting").value = s.imageUrl || "";
     const kunci = Array.isArray(s.jawabanBenar) ? s.jawabanBenar : Array.isArray(s.kunci) ? s.kunci : [0];
-    (s.pilihan || []).forEach((p, i) => tambahBarisOpsi(null, p, kunci.includes(i)));
+    const pilImgs = s.pilihanImages || [];
+    (s.pilihan || []).forEach((p, i) => tambahBarisOpsi(p, kunci.includes(i), pilImgs[i] || ""));
   } else {
     $("modalSoalTitle").textContent = "Tambah Soal Baru";
     $("editSoalId").value = "";
     $("soalJenjangSelect").value = daftar.includes(state.activeJenjang) ? state.activeJenjang : "Semua";
-    $("soalTeksInput").value = "";
+    $("soalTeksInput").innerHTML = "";
     $("soalImgExisting").value = "";
-    [0, 1, 2, 3].forEach((i) => tambahBarisOpsi(null, "", i === 0));
+    [0, 1, 2, 3].forEach((i) => tambahBarisOpsi("", i === 0, ""));
   }
-
   new bootstrap.Modal($("modalSoalForm")).show();
 }
 
-function tambahBarisOpsi(_, teks = "", isChecked = false) {
+function tambahBarisOpsi(htmlTeks = "", isChecked = false, existingImg = "") {
   const c = $("opsiEditorContainer");
   const idx = c.children.length;
   if (idx >= 6) return;
   const huruf = ["A", "B", "C", "D", "E", "F"][idx];
-  c.insertAdjacentHTML(
-    "beforeend",
-    `<div class="input-group input-group-sm mb-2 opsi-row">
-      <span class="input-group-text"><input type="checkbox" class="form-check-input mt-0 opsi-chk" ${isChecked ? "checked" : ""}></span>
-      <span class="input-group-text fw-bold">${huruf}</span>
-      <input type="text" class="form-control opsi-txt" value="${escapeHtml(teks)}" required placeholder="Teks pilihan ${huruf}">
-    </div>`
-  );
+  const editorId = `opsiRich_${Date.now()}_${idx}`;
+  const preview = existingImg ? `<img src="${escapeHtml(existingImg)}" class="opsi-img-preview d-block">` : "";
+
+  c.insertAdjacentHTML("beforeend", `
+    <div class="card p-2 mb-2 bg-light border opsi-row">
+      <div class="d-flex align-items-start gap-2">
+        <div class="pt-1 d-flex flex-column align-items-center gap-1">
+          <span class="badge bg-primary">${huruf}</span>
+          <input type="checkbox" class="form-check-input opsi-chk" ${isChecked ? "checked" : ""} title="Centang jika kunci benar">
+        </div>
+        <div class="flex-grow-1">
+          <div class="rich-wrap">
+            ${richToolbarHTML(editorId)}
+            <div id="${editorId}" class="rich-area rich-opsi opsi-rich-input" contenteditable="true" data-placeholder="Teks opsi ${huruf}...">${htmlTeks}</div>
+          </div>
+          <div class="mt-1 d-flex align-items-center gap-2 flex-wrap">
+            <input type="file" class="form-control form-control-sm opsi-img-file" accept="image/*" style="max-width:240px;">
+            <input type="hidden" class="opsi-img-existing" value="${escapeHtml(existingImg)}">
+          </div>
+          ${preview}
+        </div>
+      </div>
+    </div>`);
+  bindRichToolbars(c.lastElementChild);
 }
 
 async function simpanSoalKeFirebase(e) {
@@ -632,18 +708,25 @@ async function simpanSoalKeFirebase(e) {
     const imageUrl = file ? await compressImageToWebP(file) : $("soalImgExisting").value || "";
 
     const rows = [...document.querySelectorAll(".opsi-row")];
-    const pilihan = rows.map((r) => r.querySelector(".opsi-txt").value.trim());
+    const pilihan = [];
+    const pilihanImages = [];
     const kunci = [];
-    rows.forEach((r, i) => {
+
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      pilihan.push(r.querySelector(".opsi-rich-input").innerHTML.trim());
+      const f = r.querySelector(".opsi-img-file").files[0];
+      pilihanImages.push(f ? await compressImageToWebP(f, 600, 0.78) : r.querySelector(".opsi-img-existing").value || "");
       if (r.querySelector(".opsi-chk").checked) kunci.push(i);
-    });
+    }
     if (!kunci.length) throw new Error("Centang minimal 1 jawaban benar.");
 
     const objSoal = {
       itemId: id,
       jenjang: $("soalJenjangSelect").value,
-      pertanyaan: $("soalTeksInput").value.trim(),
+      pertanyaan: $("soalTeksInput").innerHTML.trim(),
       pilihan,
+      pilihanImages,
       jawabanBenar: kunci,
       isMultiple: kunci.length > 1,
       imageUrl
@@ -668,8 +751,7 @@ async function simpanSoalKeFirebase(e) {
 async function hapusSoal(itemId) {
   const ok = await Swal.fire({ title: "Hapus soal ini?", icon: "warning", showCancelButton: true });
   if (!ok.isConfirmed) return;
-  const sisa = state.master.allSoal.filter((s) => String(s.itemId) !== String(itemId));
-  await set(ref(db, "cbt_master/allSoal"), sisa);
+  await set(ref(db, "cbt_master/allSoal"), state.master.allSoal.filter((s) => String(s.itemId) !== String(itemId)));
   renderBankSoal();
 }
 
@@ -677,18 +759,13 @@ async function arsipkanBankSoal() {
   if (!state.master.allSoal.length) return Swal.fire("Kosong", "Belum ada soal.", "info");
   const { value: nama } = await Swal.fire({ title: "Nama Paket Arsip Soal", input: "text", showCancelButton: true });
   if (!nama) return;
-  await set(ref(db, `cbt_arsip_soal/PKT_${Date.now()}`), {
-    namaPaket: nama,
-    tgl: new Date().toLocaleString("id-ID"),
-    jumlahSoal: state.master.allSoal.length,
-    soal: state.master.allSoal
-  });
+  await set(ref(db, `cbt_arsip_soal/PKT_${Date.now()}`), { namaPaket: nama, tgl: new Date().toLocaleString("id-ID"), jumlahSoal: state.master.allSoal.length, soal: state.master.allSoal });
   await set(ref(db, "cbt_master/allSoal"), []);
   renderBankSoal();
   Swal.fire("Berhasil", "Bank soal berhasil diarsipkan.", "success");
 }
 
-// --- SETTING UJIAN ---
+// --- SETTING & ARSIP ---
 function renderSettingUjian() {
   const cfg = state.master?.config || {};
   $("cfgGlobalAktif").checked = state.master?.isAktif !== false;
@@ -704,12 +781,9 @@ function renderSettingUjian() {
 async function simpanSettingUjian(e) {
   e.preventDefault();
   const isAktif = $("cfgGlobalAktif").checked;
-  const daftarJenjang = $("cfgDaftarJenjang").value
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-
-  const newConfig = {
+  const daftarJenjang = $("cfgDaftarJenjang").value.split(",").map((s) => s.trim()).filter(Boolean);
+  await set(ref(db, "cbt_master/isAktif"), isAktif);
+  await set(ref(db, "cbt_master/config"), {
     ...(state.master.config || {}),
     durasi: Number($("cfgDurasi").value) || 60,
     toleransiTab: Number($("cfgToleransi").value) || 3,
@@ -718,61 +792,39 @@ async function simpanSettingUjian(e) {
     acakSoal: $("cfgAcakSoal").checked,
     acakJawaban: $("cfgAcakJawaban").checked,
     hanyaSatuKali: $("cfgHanyaSatuKali").checked
-  };
-
-  await set(ref(db, "cbt_master/isAktif"), isAktif);
-  await set(ref(db, "cbt_master/config"), newConfig);
+  });
   Swal.fire("Tersimpan", "Pengaturan ujian berhasil diperbarui.", "success");
 }
 
-// --- ARSIP RENDER ---
 function renderArsipNilai() {
   const tb = $("bodyArsipNilai");
   if (!tb) return;
-  if (!state.arsipNilai.length) {
-    tb.innerHTML = `<tr><td colspan="5" class="text-center text-muted">Belum ada arsip nilai.</td></tr>`;
-    return;
-  }
-  tb.innerHTML = state.arsipNilai
-    .map(
-      (a, i) => `<tr><td>${i + 1}</td><td class="fw-bold">${escapeHtml(a.label)}</td><td>${escapeHtml(a.tgl)}</td><td>${(a.items || []).length}</td><td><button class="btn btn-outline-danger btn-sm py-0 btn-del-arsip-n" data-id="${escapeHtml(a.id)}">Hapus</button></td></tr>`
-    )
-    .join("");
-  tb.querySelectorAll(".btn-del-arsip-n").forEach((b) =>
-    b.addEventListener("click", () => remove(ref(db, `cbt_arsip_nilai/${b.dataset.id}`)))
-  );
+  const q = state.searchQuery.arsipNilai;
+  const filtered = state.arsipNilai.filter((a) => !q || `${a.label} ${a.tgl}`.toLowerCase().includes(q));
+  const { start, items } = paginateSlice(filtered, "arsipNilai");
+  if (!items.length) { tb.innerHTML = `<tr><td colspan="5" class="text-center text-muted">Belum ada arsip nilai.</td></tr>`; return; }
+  tb.innerHTML = items.map((a, i) => `<tr><td>${start + i + 1}</td><td class="fw-bold">${escapeHtml(a.label)}</td><td>${escapeHtml(a.tgl)}</td><td>${(a.items || []).length}</td><td><button class="btn btn-outline-danger btn-sm py-0 btn-del-arsip-n" data-id="${escapeHtml(a.id)}">Hapus</button></td></tr>`).join("");
+  tb.querySelectorAll(".btn-del-arsip-n").forEach((b) => b.addEventListener("click", () => remove(ref(db, `cbt_arsip_nilai/${b.dataset.id}`))));
 }
 
 function renderArsipSoal() {
   const tb = $("bodyArsipSoal");
   if (!tb) return;
-  if (!state.arsipSoal.length) {
-    tb.innerHTML = `<tr><td colspan="5" class="text-center text-muted">Belum ada arsip soal.</td></tr>`;
-    return;
-  }
-  tb.innerHTML = state.arsipSoal
-    .map(
-      (p, i) => `<tr><td>${i + 1}</td><td class="fw-bold">${escapeHtml(p.namaPaket)}</td><td>${p.jumlahSoal}</td><td>${escapeHtml(p.tgl)}</td><td><button class="btn btn-primary btn-sm py-0 btn-restore-s" data-id="${escapeHtml(p.id)}">Pulihkan</button></td></tr>`
-    )
-    .join("");
-  tb.querySelectorAll(".btn-restore-s").forEach((b) =>
-    b.addEventListener("click", async () => {
-      const snap = await get(ref(db, `cbt_arsip_soal/${b.dataset.id}/soal`));
-      if (snap.exists()) {
-        await set(ref(db, "cbt_master/allSoal"), snap.val());
-        renderBankSoal();
-        Swal.fire("Dipulihkan", "Paket soal dikembalikan ke bank soal aktif.", "success");
-      }
-    })
-  );
+  const q = state.searchQuery.arsipSoal;
+  const filtered = state.arsipSoal.filter((p) => !q || `${p.namaPaket} ${p.tgl}`.toLowerCase().includes(q));
+  const { start, items } = paginateSlice(filtered, "arsipSoal");
+  if (!items.length) { tb.innerHTML = `<tr><td colspan="5" class="text-center text-muted">Belum ada arsip soal.</td></tr>`; return; }
+  tb.innerHTML = items.map((p, i) => `<tr><td>${start + i + 1}</td><td class="fw-bold">${escapeHtml(p.namaPaket)}</td><td>${p.jumlahSoal}</td><td>${escapeHtml(p.tgl)}</td><td><button class="btn btn-primary btn-sm py-0 btn-restore-s" data-id="${escapeHtml(p.id)}">Pulihkan</button></td></tr>`).join("");
+  tb.querySelectorAll(".btn-restore-s").forEach((b) => b.addEventListener("click", async () => {
+    const snap = await get(ref(db, `cbt_arsip_soal/${b.dataset.id}/soal`));
+    if (snap.exists()) { await set(ref(db, "cbt_master/allSoal"), snap.val()); renderBankSoal(); Swal.fire("Dipulihkan", "Paket soal dikembalikan.", "success"); }
+  }));
 }
 
-// --- IMPORT WORD (.DOCX) ---
+// --- IMPORT WORD ---
 async function bukaModalImportWord() {
   const daftar = getDaftarJenjang();
-  $("importWordJenjang").innerHTML =
-    `<option value="Semua">Semua Jenjang</option>` +
-    daftar.map((j) => `<option value="${escapeHtml(j)}">${escapeHtml(j)}</option>`).join("");
+  $("importWordJenjang").innerHTML = `<option value="Semua">Semua Jenjang</option>` + daftar.map((j) => `<option value="${escapeHtml(j)}">${escapeHtml(j)}</option>`).join("");
   $("importWordJenjang").value = daftar.includes(state.activeJenjang) ? state.activeJenjang : "Semua";
   $("fileWordInput").value = "";
   $("previewWordBox").textContent = "Pilih file .docx untuk melihat pratinjau.";
@@ -792,48 +844,30 @@ async function handleFileWordChange(e) {
     const map = { A: 0, B: 1, C: 2, D: 3, E: 4 };
     const list = [];
     let cur = null;
-
     lines.forEach((raw) => {
       const l = raw.trim();
       if (!l) return;
       const mS = l.match(/^(\d+)[\.\)]\s*(.+)/);
       const mO = l.match(/^([A-E])[\.\)]\s*(.+)/);
       const mK = l.match(/^Kunci\s*:\s*(.+)/i);
-      if (mS) {
-        if (cur && cur.pilihan.length >= 2) list.push(cur);
-        cur = { pertanyaan: mS[2], pilihan: [], jawabanBenar: [0] };
-      } else if (mO && cur) {
-        cur.pilihan.push(mO[2]);
-      } else if (mK && cur) {
-        const ks = mK[1].toUpperCase().split(/[\s,]+/).filter((h) => map[h] !== undefined);
-        if (ks.length) cur.jawabanBenar = ks.map((h) => map[h]);
-      } else if (cur) {
-        cur.pertanyaan += "<br>" + l;
-      }
+      if (mS) { if (cur && cur.pilihan.length >= 2) list.push(cur); cur = { pertanyaan: mS[2], pilihan: [], jawabanBenar: [0] }; }
+      else if (mO && cur) cur.pilihan.push(mO[2]);
+      else if (mK && cur) { const ks = mK[1].toUpperCase().split(/[\s,]+/).filter((h) => map[h] !== undefined); if (ks.length) cur.jawabanBenar = ks.map((h) => map[h]); }
+      else if (cur) cur.pertanyaan += "<br>" + l;
     });
     if (cur && cur.pilihan.length >= 2) list.push(cur);
-
     state.parsedWordSoal = list;
     $("previewWordBox").innerHTML = `<b class="text-success">${list.length} soal terbaca siap diunggah.</b>`;
     $("btnProsesUploadWord").classList.toggle("d-none", list.length === 0);
-  } catch (err) {
-    $("previewWordBox").textContent = "Gagal membaca file: " + err.message;
-  }
+  } catch (err) { $("previewWordBox").textContent = "Gagal membaca file: " + err.message; }
 }
 
 async function uploadWordKeFirebase() {
   if (!state.parsedWordSoal.length) return;
   const jenjang = $("importWordJenjang").value;
-  const tambahan = state.parsedWordSoal.map((s, idx) => ({
-    ...s,
-    itemId: `Q_${Date.now()}_${idx}`,
-    jenjang,
-    isMultiple: s.jawabanBenar.length > 1,
-    imageUrl: ""
-  }));
-  const merged = [...state.master.allSoal, ...tambahan];
-  await set(ref(db, "cbt_master/allSoal"), merged);
+  const tambahan = state.parsedWordSoal.map((s, idx) => ({ ...s, itemId: `Q_${Date.now()}_${idx}`, jenjang, isMultiple: s.jawabanBenar.length > 1, imageUrl: "", pilihanImages: [] }));
+  await set(ref(db, "cbt_master/allSoal"), [...state.master.allSoal, ...tambahan]);
   bootstrap.Modal.getInstance($("modalImportWord")).hide();
   renderBankSoal();
-  Swal.fire("Berhasil", `${tambahan.length} soal berhasil diunggah ke Firebase.`, "success");
+  Swal.fire("Berhasil", `${tambahan.length} soal berhasil diunggah.`, "success");
 }
