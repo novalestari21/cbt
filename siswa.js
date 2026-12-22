@@ -16,6 +16,14 @@ import {
 const STORAGE_KEY_EXAM = "CBT_EXAM_SESSION_FB_V1";
 const STORAGE_KEY_FONT = "CBT_FONT_SIZE_V1";
 
+const EXAM_QUOTES = [
+  { text: "Kesuksesan dimulai dari keberanian untuk mencoba dan kejujuran dalam setiap langkah.", author: "Semangat Ujian" },
+  { text: "Belajar hari ini adalah investasi terbaik untuk masa depan yang gemilang.", author: "Generasi Berprestasi" },
+  { text: "Fokus, tenang, dan percaya pada usaha yang telah kamu persiapkan.", author: "Motivasi Belajar" },
+  { text: "Nilai tertinggi sejati adalah ketika kamu berhasil dengan usaha sendiri.", author: "Integritas Pelajar" },
+  { text: "Setiap soal yang sulit adalah kesempatan untuk menunjukkan kemampuan terbaikmu.", author: "Pantang Menyerah" }
+];
+
 let masterState = {
   isAktif: true,
   config: {
@@ -108,9 +116,26 @@ function applyFontSize() {
   localStorage.setItem(STORAGE_KEY_FONT, currentFontSize.toFixed(2));
 }
 
+function startAutoQuotes() {
+  const qText = $("quoteText");
+  const qAuthor = $("quoteAuthor");
+  if (!qText || !qAuthor) return;
+  let idx = 0;
+  setInterval(() => {
+    idx = (idx + 1) % EXAM_QUOTES.length;
+    qText.parentElement.style.opacity = "0";
+    setTimeout(() => {
+      qText.textContent = `"${EXAM_QUOTES[idx].text}"`;
+      qAuthor.textContent = `— ${EXAM_QUOTES[idx].author}`;
+      qText.parentElement.style.opacity = "1";
+    }, 350);
+  }, 6000);
+}
+
 // --- INISIALISASI & EVENT LISTENERS ---
 window.addEventListener("DOMContentLoaded", () => {
   applyFontSize();
+  startAutoQuotes();
   bindUIEvents();
   listenNetworkStatus();
   listenMasterFirebase();
@@ -887,3 +912,4 @@ async function loadAndStartGuruPanel() {
   }
   window.__CBT_GURU__.initGuruPanel(masterState);
 }
+```[cite: 2]
