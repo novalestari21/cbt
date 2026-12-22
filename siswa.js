@@ -916,4 +916,3 @@ async function loadAndStartGuruPanel() {
   }
   window.__CBT_GURU__.initGuruPanel(masterState);
 }
-```[cite: 2]
