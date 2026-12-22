@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CBT Bahasa Indonesia</title>
+
+  <link rel="icon" type="image/png" href="https://lh3.googleusercontent.com/d/1mplZAkzyhqBlO2ENydXsShY-5CtlIKwY">
+  
+  <!-- Google Fonts: Plus Jakarta Sans -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+  <!-- Bootstrap 5 & Icons -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
+  
+  <!-- Custom Style -->
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- OVERLAY ALARM MERAH PERINGATAN KECURANGAN -->
+  <div id="cheatOverlay" class="d-none">
+    <i class="bi bi-exclamation-triangle-fill display-1 mb-3"></i>
+    <h1 class="fw-extrabold display-5 mb-2">PERINGATAN KECURANGAN!</h1>
+    <p class="fs-5 mb-4">Anda terdeteksi meninggalkan layar ujian / minimize / keluar dari Fullscreen.</p>
+    <div class="card text-dark px-4 py-3 mb-4 shadow fw-bold rounded-4">
+      Sisa Toleransi Kesempatan: <span id="lblSisaKesempatan" class="text-danger fs-3 ms-2">3</span> Kali Lagi
+    </div>
+    <button id="btnKembaliUjian" class="btn btn-light btn-lg fw-bold px-4 py-3 text-danger shadow rounded-3">
+      <i class="bi bi-arrows-fullscreen me-2"></i> Kembali Ujian Fullscreen
+    </button>
+  </div>
+
+  <!-- HEADER STICKY -->
+  <header class="cbt-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+    <div class="d-flex align-items-center gap-2 gap-sm-3">
+      <button id="btnToggleSidebar" class="btn btn-outline-light btn-sm d-none shadow-sm" title="Menu Sidebar">
+        <i class="bi bi-list fs-5"></i>
+      </button>
+
+      <div class="cbt-badge d-flex align-items-center gap-1">
+        <i class="bi bi-journal-bookmark-fill text-primary me-1"></i> CBT
+      </div>
+      <div>
+        <div class="d-flex align-items-center gap-2">
+          <h6 class="fw-bold mb-0 text-white fs-6">CBT BAHASA INDONESIA</h6>
+          <i class="bi bi-feather accent-icon d-none d-sm-inline"></i>
+        </div>
+        <div class="d-flex align-items-center gap-2 mt-1">
+          <small class="text-white-50" style="font-size:0.75rem;">Bu Nova Lestari, S.Pd., Gr.</small>
+          <span class="sastra-badge d-none d-md-inline-flex"><i class="bi bi-book"></i> Literasi</span>
+          <span id="badgeNetStatus" class="sastra-badge d-none d-sm-inline-flex">
+            <span class="net-status-dot net-online"></span> Online
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <div class="d-flex align-items-center gap-2 gap-sm-3">
+      <div id="headerInfoSiswa" class="text-end d-none">
+        <div id="hNama" class="fw-bold text-white small">Nama Siswa</div>
+        <small id="hKelas" class="text-white-50" style="font-size:0.72rem;">Kelas: -</small>
+      </div>
+
+      <div id="headerTimer" class="timer-box d-none">
+        <i class="bi bi-clock me-1"></i> <span id="timer">60 : 00</span>
+      </div>
+
+      <button id="btnModeGuru" class="btn btn-outline-light rounded-3 px-3 btn-sm shadow-sm">
+        <i class="bi bi-shield-lock me-1"></i> Mode Guru
+      </button>
+      
+      <button id="btnModeSiswa" class="btn btn-outline-light rounded-3 px-3 btn-sm d-none shadow-sm">
+        <i class="bi bi-box-arrow-right me-1"></i> Keluar
+      </button>
+    </div>
+  </header>
+
+  <!-- PROGRESS BAR UJIAN -->
+  <div id="examProgressWrap" class="exam-progress-wrapper d-none">
+    <div id="examProgressBar" class="exam-progress-bar"></div>
+  </div>
+
+  <main class="container-fluid p-0">
+
+    <!-- 1. SECTION IDENTITAS SISWA -->
+    <section id="section-identitas" class="container py-4">
+      <div class="row justify-content-center my-3 my-md-5">
+        <div class="col-12 col-sm-10 col-md-6 col-lg-5">
+          <div class="card card-cbt p-4 p-md-5">
+            <div class="text-center mb-4">
+              <div class="d-inline-flex p-3 rounded-circle bg-primary bg-opacity-10 mb-3">
+                <i class="bi bi-mortarboard-fill text-primary fs-1"></i>
+              </div>
+              <h4 class="fw-bold text-primary mb-1">Ujian CBT Online</h4>
+              <p class="text-muted small mb-0">Bahasa Indonesia • Literasi &amp; Bahasa</p>
+            </div>
+
+            <form id="formIdentitas">
+              <div class="mb-3">
+                <label class="form-label fw-semibold small">Nama Lengkap</label>
+                <input type="text" id="namaSiswa" class="form-control form-control-lg fs-6" required placeholder="Masukkan Nama Lengkap">
+              </div>
+
+              <div id="boxPilihJenjangSiswa" class="mb-3">
+                <label class="form-label fw-semibold small">Jenjang / Tingkat Kelas</label>
+                <select id="selectJenjangSiswa" class="form-select form-select-lg fs-6 fw-semibold" required>
+                  <option value="Kelas 7">Kelas 7</option>
+                  <option value="Kelas 8">Kelas 8</option>
+                  <option value="Kelas 9">Kelas 9</option>
+                </select>
+              </div>
+
+              <div class="mb-3">
+                <label class="form-label fw-semibold small">Nomor Ujian / Rombel Kelas</label>
+                <input type="text" id="kelasSiswa" class="form-control form-control-lg fs-6" required placeholder="Contoh: 7A / 8B / 9C">
+              </div>
+
+              <div class="alert alert-info py-2 px-3 small mb-3 rounded-3 d-flex align-items-center justify-content-between">
+                <div class="d-flex align-items-center">
+                  <i class="bi bi-clock-history fs-5 me-2"></i>
+                  <div>Durasi: <b id="textDurasiInformasi">60</b> Menit</div>
+                </div>
+                <span id="badgePreloadStatus" class="badge bg-secondary-subtle text-secondary">Menghubungkan...</span>
+              </div>
+
+              <div class="alert alert-warning py-2 px-3 small mb-4 rounded-3">
+                <i class="bi bi-shield-exclamation me-1"></i> <b>Anti-Curang Aktif:</b> Dilarang pindah tab atau keluar layar!
+              </div>
+
+              <button type="submit" id="btnMulai" class="btn w-100 py-3 fw-bold text-white shadow-sm rounded-3" style="background:var(--primary-color)">
+                MULAI UJIAN
+              </button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. SECTION UJIAN SISWA -->
+    <section id="section-ujian" class="container py-3 py-md-4 d-none">
+      <div class="row g-3 g-lg-4">
+        <div class="col-12 col-lg-8">
+          <div class="card card-cbt p-3 p-md-4">
+            <div class="d-flex justify-content-between align-items-center mb-3 border-bottom pb-3 flex-wrap gap-2">
+              <div class="d-flex align-items-center gap-2">
+                <span class="badge bg-primary px-3 py-2 fs-6 rounded-3">Soal <span id="noSoalTitle">1</span></span>
+                <!-- Kontrol Ukuran Huruf -->
+                <div class="btn-group btn-group-sm ms-1" role="group" aria-label="Ukuran teks">
+                  <button type="button" class="btn btn-outline-secondary fw-bold" id="btnFontDec" title="Perkecil Teks">A-</button>
+                  <button type="button" class="btn btn-outline-secondary fw-bold" id="btnFontInc" title="Perbesar Teks">A+</button>
+                </div>
+              </div>
+              
+              <div class="d-flex align-items-center gap-2">
+                <span id="saveStatusIndicator" class="badge bg-success-subtle text-success border border-success-subtle px-3 py-2 fw-semibold small rounded-pill">
+                  <i class="bi bi-check-circle-fill me-1"></i> Tersimpan
+                </span>
+              </div>
+            </div>
+
+            <div id="soalImgContainer" class="mb-3 text-center d-none">
+              <img id="soalImg" src="" class="img-fluid rounded-3 border" style="max-height: 280px; cursor: zoom-in;">
+            </div>
+
+            <div id="soalContainer" class="mb-4 soal-unified-text">Memuat soal...</div>
+
+            <div id="multiSelectHint" class="alert alert-primary py-2 px-3 small mb-3 rounded-3 d-none">
+              <i class="bi bi-check2-square me-1"></i> <b>Pilihan Ganda Kompleks:</b> Anda dapat memilih lebih dari satu jawaban.
+            </div>
+
+            <div id="pilihanContainer"></div>
+
+            <div class="d-flex justify-content-between align-items-center mt-4 pt-3 border-top gap-2 flex-wrap">
+              <button class="btn btn-outline-secondary px-3 px-md-4 rounded-3 fw-semibold" id="btnPrev">
+                <i class="bi bi-chevron-left me-1"></i> Sebelumnya
+              </button>
+
+              <button class="btn btn-warning px-3 px-md-4 rounded-3 fw-bold text-dark" id="btnRagu">
+                <i class="bi bi-flag-fill me-1"></i> Ragu-Ragu
+              </button>
+
+              <button class="btn btn-primary px-3 px-md-4 rounded-3 fw-semibold" id="btnNext" style="background:var(--primary-color); border-color:var(--primary-color)">
+                Berikutnya <i class="bi bi-chevron-right ms-1"></i>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="col-12 col-lg-4">
+          <div class="card card-cbt p-3 p-md-4 sticky-lg-top" style="top: 86px;">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+              <h6 class="fw-bold mb-0"><i class="bi bi-grid-3x3-gap-fill me-2 text-primary"></i>Navigasi Soal</h6>
+              <span id="lblProgressCount" class="badge bg-light text-dark border">0 / 0</span>
+            </div>
+
+            <div id="navigasiSoal" class="d-flex flex-wrap justify-content-start mb-3"></div>
+
+            <div class="d-flex gap-3 small text-muted mb-3 justify-content-center flex-wrap">
+              <span><span class="badge bg-success me-1">&nbsp;</span>Terjawab</span>
+              <span><span class="badge bg-warning me-1">&nbsp;</span>Ragu</span>
+              <span><span class="badge bg-white border me-1">&nbsp;</span>Belum</span>
+            </div>
+
+            <button class="btn btn-success w-100 fw-bold shadow-sm py-3 rounded-3" id="btnSelesaiUjian">
+              <i class="bi bi-send-check-fill me-2"></i> Selesai &amp; Kirim Jawaban
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. SECTION HASIL UJIAN -->
+    <section id="section-hasil" class="container py-5 d-none">
+      <div class="row justify-content-center">
+        <div class="col-12 col-md-8 col-lg-6 text-center">
+          <div class="card card-cbt p-4 p-md-5">
+            <div class="d-inline-flex p-3 rounded-circle bg-success bg-opacity-10 mb-3">
+              <i class="bi bi-check-circle-fill text-success display-4"></i>
+            </div>
+            <h3 class="text-success fw-bold">Ujian Selesai!</h3>
+            <p class="text-muted mt-2 small">Jawaban Anda telah tersimpan secara aman di Firebase.</p>
+            
+            <div id="detailNilaiContainer" class="my-4 p-4 rounded-4 border bg-light d-none">
+              <small class="text-muted fw-bold text-uppercase">Nilai Akhir</small>
+              <h1 id="detailNilai" class="display-2 fw-extrabold mb-2" style="color:var(--primary-color)">0</h1>
+              <div class="d-flex justify-content-center gap-3 mt-3 flex-wrap">
+                <span class="badge bg-success fs-6 px-3 py-2 rounded-pill"><i class="bi bi-check-lg me-1"></i> Benar: <b id="detailBenar">0</b></span>
+                <span class="badge bg-danger fs-6 px-3 py-2 rounded-pill"><i class="bi bi-x-lg me-1"></i> Salah: <b id="detailSalah">0</b></span>
+              </div>
+            </div>
+
+            <button id="btnKembaliAwal" class="btn btn-outline-primary rounded-3 px-4 mt-2 fw-semibold">
+              Kembali ke Halaman Awal
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. SECTION PANEL GURU (Konten di-inject otomatis oleh guru.js saat login) -->
+    <section id="section-guru" class="guru-wrapper d-none">
+      <div id="sidebarOverlay" class="sidebar-overlay"></div>
+      <div id="guruContainer" class="w-100 d-flex"></div>
+    </section>
+
+  </main>
+
+  <!-- MODAL LOGIN GURU (Firebase Auth) -->
+  <div class="modal fade" id="modalLogin" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered modal-sm">
+      <div class="modal-content border-0 shadow rounded-4">
+        <div class="modal-header text-white border-0 rounded-top-4" style="background:var(--primary-color)">
+          <h6 class="modal-title fw-bold"><i class="bi bi-shield-lock me-1"></i> Login Mode Guru</h6>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body p-4">
+          <form id="formLoginGuru">
+            <div class="mb-3">
+              <label class="form-label small fw-bold">Email Guru</label>
+              <input type="email" id="loginUser" class="form-control" required placeholder="guru@email.com">
+            </div>
+            <div class="mb-3">
+              <label class="form-label small fw-bold">Password</label>
+              <input type="password" id="loginPass" class="form-control" required placeholder="••••••••">
+            </div>
+            <button type="submit" id="btnSubmitLogin" class="btn btn-primary w-100 fw-bold py-2 rounded-3" style="background:var(--primary-color)">
+              Masuk Panel
+            </button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Library Ringan (defer) -->
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11" defer></script>
+  
+  <!-- Aplikasi Utama Siswa (ES Module, 100% Firebase) -->
+  <script type="module" src="siswa.js"></script>
+</body>
+</html>
