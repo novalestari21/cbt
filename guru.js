@@ -1,5 +1,6 @@
 // guru.js — Panel Guru 100% Firebase Realtime Database (Lazy-loaded dari siswa.js)
-// Fitur: Token Dinamis, Live Monitoring, Force Submit, Audio Listening, Esai, Bobot Soal,
+// Fitur: Stat Card Icon, Grid Pilihan Kelas (Rekap/Koreksi/Live/Analisis/Arsip), Token Dinamis,
+//        Live Monitoring, Force Submit, Audio Listening, Esai, Bobot Soal,
 //        Import Word/Excel/CSV, Export/Import JSON, Analisis Distraktor A-E & Export Excel (.xlsx)
 import { db } from "./firebase-config.js";
 import {
@@ -17,6 +18,13 @@ let state = {
   arsipNilai: [],
   arsipSoal: [],
   activeJenjang: "Kelas 7",
+  selectedKelas: {
+    rekap: null,
+    koreksi: null,
+    live: null,
+    analisis: null,
+    arsip: null
+  },
   parsedWordSoal: [],
   parsedExcelSoal: [],
   initialized: false,
@@ -40,6 +48,63 @@ function escapeHtml(str) {
 function getDaftarJenjang() {
   const d = state.master?.config?.daftarJenjang;
   return Array.isArray(d) && d.length > 0 ? d : ["Kelas 7", "Kelas 8", "Kelas 9"];
+}
+
+function getJenjangCardMeta(idx) {
+  const palettes = [
+    { bg: "bg-primary-subtle", text: "text-primary", icon: "bi-mortarboard-fill" },
+    { bg: "bg-success-subtle", text: "text-success", icon: "bi-journal-richtext" },
+    { bg: "bg-warning-subtle", text: "text-warning-emphasis", icon: "bi-award-fill" },
+    { bg: "bg-info-subtle", text: "text-info-emphasis", icon: "bi-layers-fill" }
+  ];
+  return palettes[idx % palettes.length];
+}
+
+function renderJenjangGridHTML(sectionKey, countFn, subtitleFn) {
+  const daftar = [...getDaftarJenjang(), "ALL"];
+  return `
+    <div class="row g-3">
+      ${daftar.map((j, idx) => {
+        const isAll = j === "ALL";
+        const label = isAll ? "Semua Kelas" : j;
+        const meta = isAll
+          ? { bg: "bg-secondary-subtle", text: "text-secondary", icon: "bi-grid-fill" }
+          : getJenjangCardMeta(idx);
+        const count = countFn(j);
+        const subtitle = subtitleFn(j, count);
+        return `
+          <div class="col-12 col-sm-6 col-lg-3">
+            <div class="jenjang-grid-card btn-pick-jenjang" data-section="${sectionKey}" data-jenjang="${escapeHtml(j)}">
+              <div class="d-flex justify-content-between align-items-start mb-3">
+                <div class="jenjang-grid-icon ${meta.bg} ${meta.text}">
+                  <i class="bi ${meta.icon}"></i>
+                </div>
+                <span class="badge ${meta.bg} ${meta.text} rounded-pill px-2 py-1">${count}</span>
+              </div>
+              <div>
+                <h6 class="fw-bold mb-1">${escapeHtml(label)}</h6>
+                <small class="text-muted">${subtitle}</small>
+              </div>
+              <div class="mt-3 pt-2 border-top d-flex justify-content-between align-items-center small fw-semibold ${meta.text}">
+                <span>Buka Data</span>
+                <i class="bi bi-arrow-right-circle"></i>
+              </div>
+            </div>
+          </div>`;
+      }).join("")}
+    </div>`;
+}
+
+function bindPickJenjangGrid(containerId, sectionKey, onPick) {
+  const el = $(containerId);
+  if (!el) return;
+  el.querySelectorAll(`.btn-pick-jenjang[data-section="${sectionKey}"]`).forEach((card) => {
+    card.addEventListener("click", () => {
+      state.selectedKelas[sectionKey] = card.dataset.jenjang;
+      if (state.page[sectionKey] !== undefined) state.page[sectionKey] = 1;
+      onPick(card.dataset.jenjang);
+    });
+  });
 }
 
 function compressImageToWebP(file, maxWidth = 900, quality = 0.78) {
@@ -181,12 +246,12 @@ function listenGuruDataRealtime() {
   onValue(ref(db, "cbt_arsip_nilai"), (snap) => {
     const val = snap.val() || {};
     state.arsipNilai = Object.entries(val).map(([id, item]) => ({ id, ...item }));
-    renderArsipNilai();
+    renderArsipView();
   });
   onValue(ref(db, "cbt_arsip_soal"), (snap) => {
     const val = snap.val() || {};
     state.arsipSoal = Object.entries(val).map(([id, item]) => ({ id, ...item }));
-    renderArsipSoal();
+    renderArsipView();
   });
 }
 
@@ -197,8 +262,7 @@ function renderAllGuruViews() {
   renderAnalisisSoal();
   renderSettingUjian();
   renderBankSoal();
-  renderArsipNilai();
-  renderArsipSoal();
+  renderArsipView();
 }
 
 function injectGuruHTML() {
@@ -225,15 +289,60 @@ function injectGuruHTML() {
       <!-- TAB REKAP -->
       <div id="tabGuruRekap">
         <div class="row g-3 mb-4">
-          <div class="col-12 col-sm-4"><div class="stat-card"><span class="text-muted small fw-bold">TOTAL PESERTA</span><h3 id="statTotal" class="fw-bold mb-0 mt-1 text-primary">0</h3></div></div>
-          <div class="col-12 col-sm-4"><div class="stat-card" style="border-left-color:#16a34a"><span class="text-muted small fw-bold">RATA-RATA</span><h3 id="statAvg" class="fw-bold mb-0 mt-1 text-success">0</h3></div></div>
-          <div class="col-12 col-sm-4"><div class="stat-card" style="border-left-color:#f59e0b"><span class="text-muted small fw-bold">TERTINGGI</span><h3 id="statMax" class="fw-bold mb-0 mt-1 text-warning">0</h3></div></div>
+          <div class="col-12 col-sm-4">
+            <div class="stat-card d-flex justify-content-between align-items-center">
+              <div>
+                <span class="text-muted small fw-bold">TOTAL PESERTA</span>
+                <h3 id="statTotal" class="fw-bold mb-0 mt-1 text-primary">0</h3>
+              </div>
+              <div class="stat-icon-box bg-primary-subtle text-primary">
+                <i class="bi bi-people-fill"></i>
+              </div>
+            </div>
+          </div>
+          <div class="col-12 col-sm-4">
+            <div class="stat-card d-flex justify-content-between align-items-center" style="border-left-color:#16a34a">
+              <div>
+                <span class="text-muted small fw-bold">RATA-RATA</span>
+                <h3 id="statAvg" class="fw-bold mb-0 mt-1 text-success">0</h3>
+              </div>
+              <div class="stat-icon-box bg-success-subtle text-success">
+                <i class="bi bi-graph-up-arrow"></i>
+              </div>
+            </div>
+          </div>
+          <div class="col-12 col-sm-4">
+            <div class="stat-card d-flex justify-content-between align-items-center" style="border-left-color:#f59e0b">
+              <div>
+                <span class="text-muted small fw-bold">TERTINGGI</span>
+                <h3 id="statMax" class="fw-bold mb-0 mt-1 text-warning">0</h3>
+              </div>
+              <div class="stat-icon-box bg-warning-subtle text-warning-emphasis">
+                <i class="bi bi-trophy-fill"></i>
+              </div>
+            </div>
+          </div>
         </div>
-        <div class="card card-cbt p-3 p-md-4">
+
+        <!-- GRID PILIH KELAS REKAP -->
+        <div id="rekapGridWrap" class="card card-cbt p-3 p-md-4 mb-3">
+          <div class="mb-3">
+            <h6 class="fw-bold mb-0"><i class="bi bi-grid-fill text-primary me-2"></i>Pilih Kelas — Rekap Nilai</h6>
+            <small class="text-muted">Klik salah satu kelas untuk membuka daftar nilai peserta.</small>
+          </div>
+          <div id="gridKelasRekap"></div>
+        </div>
+
+        <!-- TABEL REKAP DETAIL -->
+        <div id="rekapDetailWrap" class="card card-cbt p-3 p-md-4 d-none">
           <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
-            <h6 class="fw-bold mb-0">Daftar Nilai Peserta Aktif</h6>
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+              <button type="button" class="btn btn-outline-secondary btn-sm fw-bold btn-back-grid" data-section="rekap">
+                <i class="bi bi-arrow-left me-1"></i>Daftar Kelas
+              </button>
+              <h6 class="fw-bold mb-0">Daftar Nilai Peserta — <span id="lblKelasRekap" class="text-primary">Semua Kelas</span></h6>
+            </div>
             <div class="d-flex gap-2 flex-wrap align-items-center">
-              <select id="filterJenjangRekap" class="form-select form-select-sm fw-bold" style="width:auto;"></select>
               <button id="btnArsipNilai" class="btn btn-warning btn-sm fw-bold text-dark"><i class="bi bi-archive me-1"></i>Arsipkan</button>
               <button id="btnExportXLSX" class="btn btn-success btn-sm fw-bold"><i class="bi bi-file-earmark-excel me-1"></i>Excel (.xlsx)</button>
               <button id="btnExportCSV" class="btn btn-outline-success btn-sm fw-bold"><i class="bi bi-download me-1"></i>CSV</button>
@@ -254,11 +363,29 @@ function injectGuruHTML() {
 
       <!-- TAB KOREKSI ESAI -->
       <div id="tabGuruKoreksi" class="d-none">
-        <div class="card card-cbt p-3 p-md-4">
+        <div id="koreksiGridWrap" class="card card-cbt p-3 p-md-4">
           <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
             <div>
-              <h6 class="fw-bold mb-0"><i class="bi bi-pencil-square text-warning me-2"></i>Antrean Koreksi Manual (Soal Esai)</h6>
-              <small class="text-muted">Nilai akhir otomatis dihitung setelah skor esai disimpan.</small>
+              <h6 class="fw-bold mb-0"><i class="bi bi-pencil-square text-warning me-2"></i>Pilih Kelas — Koreksi Esai</h6>
+              <small class="text-muted">Pilih kelas untuk menampilkan antrean jawaban esai yang perlu dikoreksi.</small>
+            </div>
+            <span class="badge bg-warning-subtle text-warning-emphasis fs-6 px-3 py-2 rounded-pill">
+              Menunggu: <b id="statKoreksiCountGrid">0</b>
+            </span>
+          </div>
+          <div id="gridKelasKoreksi"></div>
+        </div>
+
+        <div id="koreksiDetailWrap" class="card card-cbt p-3 p-md-4 d-none">
+          <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+              <button type="button" class="btn btn-outline-secondary btn-sm fw-bold btn-back-grid" data-section="koreksi">
+                <i class="bi bi-arrow-left me-1"></i>Daftar Kelas
+              </button>
+              <div>
+                <h6 class="fw-bold mb-0">Koreksi Manual Esai — <span id="lblKelasKoreksi" class="text-warning-emphasis">Semua Kelas</span></h6>
+                <small class="text-muted">Nilai akhir otomatis dihitung setelah skor esai disimpan.</small>
+              </div>
             </div>
             <span class="badge bg-warning-subtle text-warning-emphasis fs-6 px-3 py-2 rounded-pill">
               Menunggu: <b id="statKoreksiCount">0</b>
@@ -270,11 +397,29 @@ function injectGuruHTML() {
 
       <!-- TAB LIVE MONITOR -->
       <div id="tabGuruLive" class="d-none">
-        <div class="card card-cbt p-3 p-md-4">
+        <div id="liveGridWrap" class="card card-cbt p-3 p-md-4">
           <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
             <div>
-              <h6 class="fw-bold mb-0"><i class="bi bi-broadcast text-success me-2"></i>Monitoring Peserta Aktif (Realtime)</h6>
-              <small class="text-muted">Memantau siswa yang sedang mengerjakan beserta progres dan pelanggaran tab.</small>
+              <h6 class="fw-bold mb-0"><i class="bi bi-broadcast text-success me-2"></i>Pilih Kelas — Monitoring Peserta Aktif</h6>
+              <small class="text-muted">Pantau siswa yang sedang mengerjakan ujian per kelas secara realtime.</small>
+            </div>
+            <span class="badge bg-success-subtle text-success fs-6 px-3 py-2 rounded-pill">
+              Total Aktif: <b id="statLiveCountGrid">0</b>
+            </span>
+          </div>
+          <div id="gridKelasLive"></div>
+        </div>
+
+        <div id="liveDetailWrap" class="card card-cbt p-3 p-md-4 d-none">
+          <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+              <button type="button" class="btn btn-outline-secondary btn-sm fw-bold btn-back-grid" data-section="live">
+                <i class="bi bi-arrow-left me-1"></i>Daftar Kelas
+              </button>
+              <div>
+                <h6 class="fw-bold mb-0">Monitoring Peserta Aktif — <span id="lblKelasLive" class="text-success">Semua Kelas</span></h6>
+                <small class="text-muted">Progres jawaban dan pelanggaran tab terupdate otomatis.</small>
+              </div>
             </div>
             <span class="badge bg-success-subtle text-success fs-6 px-3 py-2 rounded-pill">
               Aktif: <b id="statLiveCount">0</b>
@@ -293,11 +438,24 @@ function injectGuruHTML() {
 
       <!-- TAB ANALISIS -->
       <div id="tabGuruAnalisis" class="d-none">
-        <div class="card card-cbt p-3 p-md-4">
+        <div id="analisisGridWrap" class="card card-cbt p-3 p-md-4">
+          <div class="mb-3">
+            <h6 class="fw-bold mb-0"><i class="bi bi-bar-chart-line-fill text-primary me-2"></i>Pilih Kelas — Analisis Butir Soal &amp; Distraktor</h6>
+            <small class="text-muted">Pilih kelas untuk mengevaluasi ketuntasan soal dan sebaran jawaban (A–E).</small>
+          </div>
+          <div id="gridKelasAnalisis"></div>
+        </div>
+
+        <div id="analisisDetailWrap" class="card card-cbt p-3 p-md-4 d-none">
           <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-            <div>
-              <h6 class="fw-bold mb-0"><i class="bi bi-bar-chart-line-fill text-primary me-2"></i>Analisis Butir Soal &amp; Distraktor (A–E)</h6>
-              <small class="text-muted">Persentase sebaran pilihan siswa memudahkan evaluasi efektivitas pengecoh (distraktor).</small>
+            <div class="d-flex align-items-center gap-2 flex-wrap">
+              <button type="button" class="btn btn-outline-secondary btn-sm fw-bold btn-back-grid" data-section="analisis">
+                <i class="bi bi-arrow-left me-1"></i>Daftar Kelas
+              </button>
+              <div>
+                <h6 class="fw-bold mb-0">Analisis Butir Soal &amp; Distraktor — <span id="lblKelasAnalisis" class="text-primary">Semua Kelas</span></h6>
+                <small class="text-muted">Persentase sebaran pilihan siswa memudahkan evaluasi efektivitas pengecoh.</small>
+              </div>
             </div>
           </div>
           ${tableControlBarHTML("analisis")}
@@ -381,18 +539,33 @@ function injectGuruHTML() {
 
       <!-- TAB ARSIP -->
       <div id="tabGuruArsip" class="d-none">
-        <div class="card card-cbt p-3 p-md-4 mb-4">
-          <h6 class="fw-bold mb-3"><i class="bi bi-archive-fill text-warning me-2"></i>Arsip Nilai Ujian</h6>
-          ${tableControlBarHTML("arsipNilai")}
-          <div class="table-responsive">
-            <table class="table table-bordered table-sm small"><thead class="table-light"><tr><th>NO</th><th>LABEL</th><th>TANGGAL</th><th>PESERTA</th><th>AKSI</th></tr></thead><tbody id="bodyArsipNilai"></tbody></table>
+        <div id="arsipGridWrap" class="card card-cbt p-3 p-md-4">
+          <div class="mb-3">
+            <h6 class="fw-bold mb-0"><i class="bi bi-archive-fill text-warning me-2"></i>Pilih Kelas — Arsip Data Ujian</h6>
+            <small class="text-muted">Pilih kelas untuk melihat arsip nilai ujian dan paket bank soal terkait.</small>
           </div>
+          <div id="gridKelasArsip"></div>
         </div>
-        <div class="card card-cbt p-3 p-md-4">
-          <h6 class="fw-bold mb-3"><i class="bi bi-folder-symlink-fill text-primary me-2"></i>Arsip Paket Bank Soal</h6>
-          ${tableControlBarHTML("arsipSoal")}
-          <div class="table-responsive">
-            <table class="table table-bordered table-sm small"><thead class="table-light"><tr><th>NO</th><th>NAMA PAKET</th><th>JUMLAH SOAL</th><th>TANGGAL</th><th>AKSI</th></tr></thead><tbody id="bodyArsipSoal"></tbody></table>
+
+        <div id="arsipDetailWrap" class="d-none">
+          <div class="card card-cbt p-3 p-md-4 mb-4">
+            <div class="d-flex align-items-center gap-2 mb-3 flex-wrap">
+              <button type="button" class="btn btn-outline-secondary btn-sm fw-bold btn-back-grid" data-section="arsip">
+                <i class="bi bi-arrow-left me-1"></i>Daftar Kelas
+              </button>
+              <h6 class="fw-bold mb-0"><i class="bi bi-archive-fill text-warning me-2"></i>Arsip Nilai Ujian — <span id="lblKelasArsip" class="text-primary">Semua Kelas</span></h6>
+            </div>
+            ${tableControlBarHTML("arsipNilai")}
+            <div class="table-responsive">
+              <table class="table table-bordered table-sm small"><thead class="table-light"><tr><th>NO</th><th>LABEL</th><th>TANGGAL</th><th>PESERTA</th><th>AKSI</th></tr></thead><tbody id="bodyArsipNilai"></tbody></table>
+            </div>
+          </div>
+          <div class="card card-cbt p-3 p-md-4">
+            <h6 class="fw-bold mb-3"><i class="bi bi-folder-symlink-fill text-primary me-2"></i>Arsip Paket Bank Soal</h6>
+            ${tableControlBarHTML("arsipSoal")}
+            <div class="table-responsive">
+              <table class="table table-bordered table-sm small"><thead class="table-light"><tr><th>NO</th><th>NAMA PAKET</th><th>JUMLAH SOAL</th><th>TANGGAL</th><th>AKSI</th></tr></thead><tbody id="bodyArsipSoal"></tbody></table>
+            </div>
           </div>
         </div>
       </div>
@@ -545,6 +718,19 @@ function bindGuruEvents() {
     });
   });
 
+  // Tombol Kembali ke Grid Kelas
+  document.querySelectorAll(".btn-back-grid").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const sec = btn.dataset.section;
+      state.selectedKelas[sec] = null;
+      if (sec === "rekap") renderTabelRekap();
+      if (sec === "koreksi") renderKoreksiEsai();
+      if (sec === "live") renderLiveMonitor();
+      if (sec === "analisis") renderAnalisisSoal();
+      if (sec === "arsip") renderArsipView();
+    });
+  });
+
   $("soalTipeSelect").addEventListener("change", () => {
     $("boxOpsiSoalWrap").classList.toggle("d-none", $("soalTipeSelect").value === "esai");
   });
@@ -601,7 +787,6 @@ function bindGuruEvents() {
     $("cfgTokenUjian").value = tok;
   });
 
-  $("filterJenjangRekap").addEventListener("change", () => { state.page.rekap = 1; renderTabelRekap(); });
   $("btnExportXLSX").addEventListener("click", exportRekapXLSX);
   $("btnExportCSV").addEventListener("click", exportRekapCSV);
   $("btnResetNilai").addEventListener("click", resetNilaiAktif);
@@ -652,14 +837,41 @@ function paginateSlice(list, key) {
 }
 
 function renderKoreksiEsai() {
+  const gridWrap = $("koreksiGridWrap");
+  const detailWrap = $("koreksiDetailWrap");
+  const gridBox = $("gridKelasKoreksi");
   const box = $("listKoreksiEsai");
-  const cnt = $("statKoreksiCount");
-  if (!box || !cnt) return;
-  const pending = state.nilai.filter((n) => n.statusKoreksi === "menunggu" || (n.rincian || []).some((r) => r.tipe === "esai"));
-  cnt.textContent = state.nilai.filter((n) => n.statusKoreksi === "menunggu").length;
+  if (!gridWrap || !detailWrap || !gridBox || !box) return;
+
+  const isEsaiSub = (n) => n.statusKoreksi === "menunggu" || (n.rincian || []).some((r) => r.tipe === "esai");
+  const totalMenunggu = state.nilai.filter((n) => n.statusKoreksi === "menunggu").length;
+  $("statKoreksiCountGrid").textContent = totalMenunggu;
+
+  const selected = state.selectedKelas.koreksi;
+  if (!selected) {
+    gridWrap.classList.remove("d-none");
+    detailWrap.classList.add("d-none");
+    gridBox.innerHTML = renderJenjangGridHTML(
+      "koreksi",
+      (j) => state.nilai.filter((n) => (j === "ALL" || n.jenjang === j) && isEsaiSub(n)).length,
+      (j) => {
+        const wait = state.nilai.filter((n) => (j === "ALL" || n.jenjang === j) && n.statusKoreksi === "menunggu").length;
+        return `${wait} menunggu koreksi`;
+      }
+    );
+    bindPickJenjangGrid("gridKelasKoreksi", "koreksi", () => renderKoreksiEsai());
+    return;
+  }
+
+  gridWrap.classList.add("d-none");
+  detailWrap.classList.remove("d-none");
+  $("lblKelasKoreksi").textContent = selected === "ALL" ? "Semua Kelas" : selected;
+
+  const pending = state.nilai.filter((n) => (selected === "ALL" || n.jenjang === selected) && isEsaiSub(n));
+  $("statKoreksiCount").textContent = pending.filter((n) => n.statusKoreksi === "menunggu").length;
 
   if (!pending.length) {
-    box.innerHTML = `<div class="text-center text-muted py-4">Tidak ada jawaban esai yang perlu dikoreksi.</div>`;
+    box.innerHTML = `<div class="text-center text-muted py-4">Tidak ada jawaban esai untuk kelas ini.</div>`;
     return;
   }
 
@@ -706,14 +918,37 @@ function renderKoreksiEsai() {
 }
 
 function renderLiveMonitor() {
+  const gridWrap = $("liveGridWrap");
+  const detailWrap = $("liveDetailWrap");
+  const gridBox = $("gridKelasLive");
   const tb = $("bodyLiveMonitor");
-  const cnt = $("statLiveCount");
-  if (!tb || !cnt) return;
-  const list = state.liveSessions || [];
-  cnt.textContent = list.length;
+  if (!gridWrap || !detailWrap || !gridBox || !tb) return;
+
+  const allList = state.liveSessions || [];
+  $("statLiveCountGrid").textContent = allList.length;
+
+  const selected = state.selectedKelas.live;
+  if (!selected) {
+    gridWrap.classList.remove("d-none");
+    detailWrap.classList.add("d-none");
+    gridBox.innerHTML = renderJenjangGridHTML(
+      "live",
+      (j) => allList.filter((s) => j === "ALL" || s.jenjang === j).length,
+      (_, cnt) => `${cnt} peserta sedang ujian`
+    );
+    bindPickJenjangGrid("gridKelasLive", "live", () => renderLiveMonitor());
+    return;
+  }
+
+  gridWrap.classList.add("d-none");
+  detailWrap.classList.remove("d-none");
+  $("lblKelasLive").textContent = selected === "ALL" ? "Semua Kelas" : selected;
+
+  const list = allList.filter((s) => selected === "ALL" || s.jenjang === selected);
+  $("statLiveCount").textContent = list.length;
 
   if (!list.length) {
-    tb.innerHTML = `<tr><td colspan="6" class="text-center text-muted py-3">Belum ada siswa yang sedang mengerjakan ujian.</td></tr>`;
+    tb.innerHTML = `<tr><td colspan="6" class="text-center text-muted py-3">Belum ada siswa yang sedang mengerjakan ujian di kelas ini.</td></tr>`;
     return;
   }
 
@@ -753,28 +988,47 @@ function renderLiveMonitor() {
 }
 
 function renderTabelRekap() {
-  const filterSel = $("filterJenjangRekap");
-  if (!filterSel) return;
-  const curFilter = filterSel.value || "ALL";
-  const daftar = getDaftarJenjang();
-  filterSel.innerHTML = `<option value="ALL">Semua Jenjang</option>` + daftar.map((j) => `<option value="${escapeHtml(j)}">${escapeHtml(j)}</option>`).join("");
-  if ([...filterSel.options].some((o) => o.value === curFilter)) filterSel.value = curFilter;
+  const gridWrap = $("rekapGridWrap");
+  const detailWrap = $("rekapDetailWrap");
+  const gridBox = $("gridKelasRekap");
+  if (!gridWrap || !detailWrap || !gridBox) return;
+
+  const selected = state.selectedKelas.rekap;
+  const statList = selected
+    ? state.nilai.filter((n) => selected === "ALL" || n.jenjang === selected)
+    : state.nilai;
+
+  $("statTotal").textContent = statList.length;
+  $("statAvg").textContent = statList.length ? Math.round(statList.reduce((a, b) => a + Number(b.nilai || 0), 0) / statList.length) : 0;
+  $("statMax").textContent = statList.length ? Math.max(...statList.map((b) => Number(b.nilai || 0))) : 0;
+
+  if (!selected) {
+    gridWrap.classList.remove("d-none");
+    detailWrap.classList.add("d-none");
+    gridBox.innerHTML = renderJenjangGridHTML(
+      "rekap",
+      (j) => state.nilai.filter((n) => j === "ALL" || n.jenjang === j).length,
+      (j, cnt) => {
+        const sub = state.nilai.filter((n) => j === "ALL" || n.jenjang === j);
+        const avg = cnt ? Math.round(sub.reduce((a, b) => a + Number(b.nilai || 0), 0) / cnt) : 0;
+        return `Rata-rata: ${avg} • ${cnt} peserta`;
+      }
+    );
+    bindPickJenjangGrid("gridKelasRekap", "rekap", () => renderTabelRekap());
+    return;
+  }
+
+  gridWrap.classList.add("d-none");
+  detailWrap.classList.remove("d-none");
+  $("lblKelasRekap").textContent = selected === "ALL" ? "Semua Kelas" : selected;
 
   const q = state.searchQuery.rekap;
-  const filtered = state.nilai.filter((n) => {
-    const matchJ = filterSel.value === "ALL" || n.jenjang === filterSel.value;
-    const matchQ = !q || `${n.nama} ${n.kelas} ${n.jenjang}`.toLowerCase().includes(q);
-    return matchJ && matchQ;
-  });
-
-  $("statTotal").textContent = filtered.length;
-  $("statAvg").textContent = filtered.length ? Math.round(filtered.reduce((a, b) => a + Number(b.nilai || 0), 0) / filtered.length) : 0;
-  $("statMax").textContent = filtered.length ? Math.max(...filtered.map((b) => Number(b.nilai || 0))) : 0;
+  const filtered = statList.filter((n) => !q || `${n.nama} ${n.kelas} ${n.jenjang}`.toLowerCase().includes(q));
 
   const { start, items } = paginateSlice(filtered, "rekap");
   const tbody = $("bodyNilaiGuru");
   if (!items.length) {
-    tbody.innerHTML = `<tr><td colspan="10" class="text-center text-muted py-3">Belum ada data nilai.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="10" class="text-center text-muted py-3">Belum ada data nilai untuk kelas ini.</td></tr>`;
     return;
   }
 
@@ -802,12 +1056,33 @@ function renderTabelRekap() {
 
 // --- ANALISIS BUTIR SOAL & DISTRAKTOR (A-E) ---
 function renderAnalisisSoal() {
+  const gridWrap = $("analisisGridWrap");
+  const detailWrap = $("analisisDetailWrap");
+  const gridBox = $("gridKelasAnalisis");
   const tbody = $("bodyStatAnalisis");
-  if (!tbody) return;
-  const list = state.nilai;
+  if (!gridWrap || !detailWrap || !gridBox || !tbody) return;
+
+  const selected = state.selectedKelas.analisis;
+  if (!selected) {
+    gridWrap.classList.remove("d-none");
+    detailWrap.classList.add("d-none");
+    gridBox.innerHTML = renderJenjangGridHTML(
+      "analisis",
+      (j) => state.nilai.filter((n) => j === "ALL" || n.jenjang === j).length,
+      (_, cnt) => `${cnt} lembar jawaban`
+    );
+    bindPickJenjangGrid("gridKelasAnalisis", "analisis", () => renderAnalisisSoal());
+    return;
+  }
+
+  gridWrap.classList.add("d-none");
+  detailWrap.classList.remove("d-none");
+  $("lblKelasAnalisis").textContent = selected === "ALL" ? "Semua Kelas" : selected;
+
+  const list = state.nilai.filter((n) => selected === "ALL" || n.jenjang === selected);
   const maxSoal = list.reduce((m, s) => Math.max(m, (s.rincian || []).length), 0);
   if (!list.length || !maxSoal) {
-    tbody.innerHTML = `<tr><td colspan="10" class="text-center text-muted py-3">Belum ada data pengerjaan.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="10" class="text-center text-muted py-3">Belum ada data pengerjaan untuk kelas ini.</td></tr>`;
     return;
   }
 
@@ -852,7 +1127,7 @@ async function exportRekapXLSX() {
   if (!state.nilai.length) return Swal.fire("Kosong", "Belum ada data nilai untuk diekspor.", "info");
   try {
     await ensureXLSXLoaded();
-    const filterJ = $("filterJenjangRekap").value;
+    const filterJ = state.selectedKelas.rekap || "ALL";
     const data = state.nilai
       .filter((n) => filterJ === "ALL" || n.jenjang === filterJ)
       .map((s, i) => ({
@@ -899,10 +1174,22 @@ async function resetNilaiAktif() {
 }
 
 async function arsipkanNilaiAktif() {
-  if (!state.nilai.length) return Swal.fire("Kosong", "Belum ada nilai untuk diarsipkan.", "info");
-  const { value: label } = await Swal.fire({ title: "Arsipkan Nilai Ujian", input: "text", showCancelButton: true });
+  const filterJ = state.selectedKelas.rekap || "ALL";
+  const targetItems = state.nilai.filter((n) => filterJ === "ALL" || n.jenjang === filterJ);
+  if (!targetItems.length) return Swal.fire("Kosong", "Belum ada nilai untuk diarsipkan.", "info");
+  const { value: label } = await Swal.fire({
+    title: "Arsipkan Nilai Ujian",
+    input: "text",
+    inputPlaceholder: filterJ === "ALL" ? "Contoh: UTS Ganjil Semua Kelas" : `Contoh: UTS Ganjil ${filterJ}`,
+    showCancelButton: true
+  });
   if (!label) return;
-  await set(ref(db, `cbt_arsip_nilai/ARS_${Date.now()}`), { label, tgl: new Date().toLocaleString("id-ID"), items: state.nilai });
+  await set(ref(db, `cbt_arsip_nilai/ARS_${Date.now()}`), {
+    label,
+    jenjang: filterJ,
+    tgl: new Date().toLocaleString("id-ID"),
+    items: targetItems
+  });
   Swal.fire("Tersimpan", "Nilai berhasil diarsipkan.", "success");
 }
 
@@ -1183,13 +1470,46 @@ async function simpanSettingUjian(e) {
   Swal.fire("Tersimpan", "Pengaturan ujian berhasil diperbarui.", "success");
 }
 
+function matchArsipJenjang(arsip, selected) {
+  if (selected === "ALL") return true;
+  if (arsip.jenjang) return arsip.jenjang === selected || arsip.jenjang === "ALL";
+  return (arsip.items || []).some((it) => it.jenjang === selected);
+}
+
+function renderArsipView() {
+  const gridWrap = $("arsipGridWrap");
+  const detailWrap = $("arsipDetailWrap");
+  const gridBox = $("gridKelasArsip");
+  if (!gridWrap || !detailWrap || !gridBox) return;
+
+  const selected = state.selectedKelas.arsip;
+  if (!selected) {
+    gridWrap.classList.remove("d-none");
+    detailWrap.classList.add("d-none");
+    gridBox.innerHTML = renderJenjangGridHTML(
+      "arsip",
+      (j) => state.arsipNilai.filter((a) => matchArsipJenjang(a, j)).length,
+      (_, cnt) => `${cnt} arsip nilai • ${state.arsipSoal.length} paket soal`
+    );
+    bindPickJenjangGrid("gridKelasArsip", "arsip", () => renderArsipView());
+    return;
+  }
+
+  gridWrap.classList.add("d-none");
+  detailWrap.classList.remove("d-none");
+  $("lblKelasArsip").textContent = selected === "ALL" ? "Semua Kelas" : selected;
+  renderArsipNilai();
+  renderArsipSoal();
+}
+
 function renderArsipNilai() {
   const tb = $("bodyArsipNilai");
   if (!tb) return;
+  const selected = state.selectedKelas.arsip || "ALL";
   const q = state.searchQuery.arsipNilai;
-  const filtered = state.arsipNilai.filter((a) => !q || `${a.label} ${a.tgl}`.toLowerCase().includes(q));
+  const filtered = state.arsipNilai.filter((a) => matchArsipJenjang(a, selected) && (!q || `${a.label} ${a.tgl}`.toLowerCase().includes(q)));
   const { start, items } = paginateSlice(filtered, "arsipNilai");
-  if (!items.length) { tb.innerHTML = `<tr><td colspan="5" class="text-center text-muted">Belum ada arsip nilai.</td></tr>`; return; }
+  if (!items.length) { tb.innerHTML = `<tr><td colspan="5" class="text-center text-muted">Belum ada arsip nilai untuk kelas ini.</td></tr>`; return; }
   tb.innerHTML = items.map((a, i) => `<tr><td>${start + i + 1}</td><td class="fw-bold">${escapeHtml(a.label)}</td><td>${escapeHtml(a.tgl)}</td><td>${(a.items || []).length}</td><td><button class="btn btn-outline-danger btn-sm py-0 btn-del-arsip-n" data-id="${escapeHtml(a.id)}">Hapus</button></td></tr>`).join("");
   tb.querySelectorAll(".btn-del-arsip-n").forEach((b) => b.addEventListener("click", () => remove(ref(db, `cbt_arsip_nilai/${b.dataset.id}`))));
 }
