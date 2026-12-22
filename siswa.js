@@ -1,5 +1,5 @@
 // siswa.js — 100% Firebase Realtime Database & Auth
-// Fitur: Token Dinamis, Live Monitoring, Force Submit, Hybrid Auto-Save, Audio Listening, Esai, Dark Mode & Bukti PDF
+// Fitur: Token Dinamis, Live Monitoring, Force Submit, Hybrid Auto-Save, Audio Listening, Esai, Bobot Soal, Dark Mode & Bukti PDF
 import { db, auth } from "./firebase-config.js";
 import {
   ref,
@@ -799,10 +799,14 @@ async function kirimJawabanFinal(isAuto) {
   const hurufs = ["A", "B", "C", "D", "E", "F"];
   let jumlahBenar = 0;
   let totalPG = 0;
+  let totalBobotPG = 0;
+  let skorBobotPG = 0;
   let adaEsai = false;
 
   const rincian = examSession.soalOrder.map((itemId, idx) => {
     const soal = getSoalById(itemId) || {};
+    const bobot = Math.max(0.1, Number(soal.bobot) || 1);
+
     if (soal.tipe === "esai") {
       adaEsai = true;
       const teksJwb = typeof examSession.jawaban[itemId] === "string" ? examSession.jawaban[itemId] : "";
@@ -810,6 +814,7 @@ async function kirimJawabanFinal(isAuto) {
         no: idx + 1,
         itemId,
         tipe: "esai",
+        bobot,
         pertanyaan: soal.pertanyaan || soal.soal || "",
         jawabanSiswa: teksJwb || "-",
         kunciBenar: "Koreksi Manual",
@@ -819,15 +824,20 @@ async function kirimJawabanFinal(isAuto) {
     }
 
     totalPG++;
+    totalBobotPG += bobot;
     const kunciArr = (Array.isArray(soal.jawabanBenar) ? soal.jawabanBenar : Array.isArray(soal.kunci) ? soal.kunci : [0]).map(Number).sort((a, b) => a - b);
     const jwbArr = (Array.isArray(examSession.jawaban[itemId]) ? examSession.jawaban[itemId] : []).map(Number).sort((a, b) => a - b);
     const isBenar = kunciArr.length === jwbArr.length && kunciArr.every((v, i) => v === jwbArr[i]);
-    if (isBenar) jumlahBenar++;
+    if (isBenar) {
+      jumlahBenar++;
+      skorBobotPG += bobot;
+    }
 
     return {
       no: idx + 1,
       itemId,
       tipe: "pg",
+      bobot,
       pertanyaan: soal.pertanyaan || soal.soal || "",
       jawabanSiswa: jwbArr.length ? jwbArr.map((i) => hurufs[i] || i).join(", ") : "-",
       kunciBenar: kunciArr.map((i) => hurufs[i] || i).join(", "),
@@ -836,7 +846,7 @@ async function kirimJawabanFinal(isAuto) {
   });
 
   const jumlahSalah = totalPG - jumlahBenar;
-  const nilaiPG = totalPG > 0 ? Math.round((jumlahBenar / totalPG) * 100) : 0;
+  const nilaiPG = totalBobotPG > 0 ? Math.round((skorBobotPG / totalBobotPG) * 100) : 0;
   const waktuSelesai = new Date().toLocaleString("id-ID");
 
   const payload = {
