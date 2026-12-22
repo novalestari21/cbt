@@ -86,60 +86,64 @@
 
   <main class="container-fluid p-0">
 
-    <!-- 1. SECTION IDENTITAS SISWA -->
-    <section id="section-identitas" class="container py-4">
-      <div class="row justify-content-center my-3 my-md-5">
-        <div class="col-12 col-sm-10 col-md-6 col-lg-5">
-          <div class="card card-cbt p-4 p-md-5">
-            <div class="text-center mb-4">
-              <div class="d-inline-flex p-3 rounded-circle bg-primary bg-opacity-10 mb-3">
-                <i class="bi bi-mortarboard-fill text-primary fs-1"></i>
-              </div>
-              <h4 class="fw-bold text-primary mb-1">Ujian CBT Online</h4>
-              <p class="text-muted small mb-0">Bahasa Indonesia • Literasi &amp; Bahasa</p>
+    <!-- 1. SECTION IDENTITAS SISWA (2 KOLOM FIT 100% VIEWPORT) -->
+    <section id="section-identitas" class="login-fit-viewport">
+      <div class="login-split-card row g-0">
+        <!-- Kolom Kiri: Gambar CBT.png + Quotes Otomatis -->
+        <div class="col-12 col-lg-6 login-hero-side">
+          <img src="CBT.png" alt="Ilustrasi CBT Bahasa Indonesia" class="login-hero-img">
+          <div class="login-quote-box">
+            <i class="bi bi-quote fs-4 text-warning d-block mb-1"></i>
+            <p id="quoteText" class="mb-1 fw-medium small fst-italic" style="line-height:1.6;">
+              "Kesuksesan dimulai dari keberanian untuk mencoba dan kejujuran dalam setiap langkah."
+            </p>
+            <small id="quoteAuthor" class="text-white-50 fw-semibold">— Semangat Ujian &amp; Berprestasi</small>
+          </div>
+        </div>
+
+        <!-- Kolom Kanan: Form Login Siswa -->
+        <div class="col-12 col-lg-6 login-form-side">
+          <div class="mb-3">
+            <h4 class="fw-bold text-primary mb-1">Ujian CBT Online</h4>
+            <p class="text-muted small mb-0">Bahasa Indonesia • Literasi &amp; Bahasa</p>
+          </div>
+
+          <form id="formIdentitas">
+            <div class="mb-2">
+              <label class="form-label fw-semibold small mb-1">Nama Lengkap</label>
+              <input type="text" id="namaSiswa" class="form-control" required placeholder="Masukkan Nama Lengkap">
             </div>
 
-            <form id="formIdentitas">
-              <div class="mb-3">
-                <label class="form-label fw-semibold small">Nama Lengkap</label>
-                <input type="text" id="namaSiswa" class="form-control form-control-lg fs-6" required placeholder="Masukkan Nama Lengkap">
-              </div>
+            <div id="boxPilihJenjangSiswa" class="mb-2">
+              <label class="form-label fw-semibold small mb-1">Jenjang / Tingkat Kelas</label>
+              <select id="selectJenjangSiswa" class="form-select fw-semibold" required>
+                <option value="Kelas 7">Kelas 7</option>
+                <option value="Kelas 8">Kelas 8</option>
+                <option value="Kelas 9">Kelas 9</option>
+              </select>
+            </div>
 
-              <div id="boxPilihJenjangSiswa" class="mb-3">
-                <label class="form-label fw-semibold small">Jenjang / Tingkat Kelas</label>
-                <select id="selectJenjangSiswa" class="form-select form-select-lg fs-6 fw-semibold" required>
-                  <option value="Kelas 7">Kelas 7</option>
-                  <option value="Kelas 8">Kelas 8</option>
-                  <option value="Kelas 9">Kelas 9</option>
-                </select>
-              </div>
+            <div class="mb-3">
+              <label class="form-label fw-semibold small mb-1">Nomor Ujian / Rombel Kelas</label>
+              <input type="text" id="kelasSiswa" class="form-control" required placeholder="Contoh: 7A / 8B / 9C">
+            </div>
 
-              <div class="mb-3">
-                <label class="form-label fw-semibold small">Nomor Ujian / Rombel Kelas</label>
-                <input type="text" id="kelasSiswa" class="form-control form-control-lg fs-6" required placeholder="Contoh: 7A / 8B / 9C">
-              </div>
+            <div class="alert alert-info py-2 px-3 small mb-2 rounded-3 d-flex align-items-center justify-content-between">
+              <div><i class="bi bi-clock-history me-1"></i> Durasi: <b id="textDurasiInformasi">60</b> Menit</div>
+              <span id="badgePreloadStatus" class="badge bg-secondary-subtle text-secondary">Menghubungkan...</span>
+            </div>
 
-              <div class="alert alert-info py-2 px-3 small mb-3 rounded-3 d-flex align-items-center justify-content-between">
-                <div class="d-flex align-items-center">
-                  <i class="bi bi-clock-history fs-5 me-2"></i>
-                  <div>Durasi: <b id="textDurasiInformasi">60</b> Menit</div>
-                </div>
-                <span id="badgePreloadStatus" class="badge bg-secondary-subtle text-secondary">Menghubungkan...</span>
-              </div>
+            <div class="alert alert-warning py-2 px-3 small mb-3 rounded-3">
+              <i class="bi bi-shield-exclamation me-1"></i> <b>Anti-Curang Aktif:</b> Dilarang pindah tab atau keluar layar!
+            </div>
 
-              <div class="alert alert-warning py-2 px-3 small mb-4 rounded-3">
-                <i class="bi bi-shield-exclamation me-1"></i> <b>Anti-Curang Aktif:</b> Dilarang pindah tab atau keluar layar!
-              </div>
-
-              <button type="submit" id="btnMulai" class="btn w-100 py-3 fw-bold text-white shadow-sm rounded-3" style="background:var(--primary-color)">
-                MULAI UJIAN
-              </button>
-            </form>
-          </div>
+            <button type="submit" id="btnMulai" class="btn w-100 py-2 fw-bold text-white shadow-sm rounded-3" style="background:var(--primary-color)">
+              MULAI UJIAN
+            </button>
+          </form>
         </div>
       </div>
     </section>
-
     <!-- 2. SECTION UJIAN SISWA -->
     <section id="section-ujian" class="container py-3 py-md-4 d-none">
       <div class="row g-3 g-lg-4">
